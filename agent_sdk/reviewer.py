@@ -672,6 +672,11 @@ def run(
     Phase 4: `repo` is a `sandbox.repo.Repo`. The suite runner and
     `compare.py` (Phase 3.1) both expect this sync entry point;
     internally we drive the async query() generator via asyncio.run().
+
+    `effort` (BugsInPy bench, Phase 6) overrides the module-level
+    `EFFORT` default for this run only. Valid values: "low", "medium",
+    "high", "xhigh", "max". When None, the existing `EFFORT` constant
+    is used (preserves prior fixture-suite behavior unchanged).
     """
     load_dotenv(override=True)
     return asyncio.run(
