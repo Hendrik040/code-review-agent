@@ -221,3 +221,32 @@ def test_new_requests_are_accepted_by_the_real_sdk(kind):
             assert set(seen["body"]["state"]) == {"past_learning"}
     assert set(v.answers) == set(names)
     assert all(q["type"] == "noul" for q in seen["body"]["questions"].values())
+
+
+# --- local Qdrant ----------------------------------------------------------
+
+
+def test_local_store_roundtrips_without_a_server(tmp_path):
+    from learnings.qdrant_store import LearningPayload, QdrantStore
+
+    store = QdrantStore(url=f"file:{tmp_path}", api_key="")
+    payload = LearningPayload(
+        code_chunk_text="x", learning_text="lesson", repo="o/r", pr_number=1,
+        file_path="a.py", line_start=1, line_end=2, chunk_kind="function",
+        language="python", author="m", captured_at="2026-01-01T00:00:00Z", commit_sha="c")
+    vec = [1.0] + [0.0] * 1023
+    store.upsert("learnings__o_r", point_id="00000000-0000-0000-0000-000000000001",
+                 vector=vec, payload=payload)
+    hits = store.search("learnings__o_r", query_vector=vec, k=3)
+    assert [h.payload["learning_text"] for h in hits] == ["lesson"]
+    assert hits[0].score > 0.99
+
+
+def test_config_needs_no_qdrant_key_in_local_mode(monkeypatch):
+    from learnings import config
+
+    for k, v in {"VOYAGE_API_KEY": "v", "ANTHROPIC_API_KEY": "a",
+                 "QDRANT_URL": "file:/tmp/x"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("QDRANT_API_KEY", raising=False)
+    assert config.load().qdrant_url == "file:/tmp/x"

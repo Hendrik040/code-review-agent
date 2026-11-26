@@ -37,6 +37,8 @@ def load() -> Config:
         "QDRANT_API_KEY": os.environ.get("QDRANT_API_KEY"),
         "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY"),
     }
+    if (required["QDRANT_URL"] or "").startswith("file:"):
+        required["QDRANT_API_KEY"] = required["QDRANT_API_KEY"] or "local"  # unused locally
     missing = [k for k, v in required.items() if not v]
     if missing:
         raise ValueError(

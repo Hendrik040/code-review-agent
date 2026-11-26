@@ -60,9 +60,18 @@ class Hit:
     matched_files: tuple[str, ...] = ()
 
 
+LOCAL_PREFIX = "file:"
+
+
 class QdrantStore:
     def __init__(self, url: str, api_key: str) -> None:
-        self.client = QdrantClient(url=url, api_key=api_key)
+        # QDRANT_URL=file:<dir> runs Qdrant in local mode on disk: no
+        # server or API key, for evals and offline demos. One process
+        # at a time can open a local store.
+        if url.startswith(LOCAL_PREFIX):
+            self.client = QdrantClient(path=url[len(LOCAL_PREFIX):])
+        else:
+            self.client = QdrantClient(url=url, api_key=api_key)
 
     @classmethod
     def from_client(cls, client: QdrantClient) -> "QdrantStore":
