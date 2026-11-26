@@ -12,7 +12,7 @@ keeps running (spec §8).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 from typing import Any, Protocol
 
@@ -57,9 +57,13 @@ def retrieve_for_diff(
     per_query_k: int = 5,
     threshold: float = 0.78,
 ) -> list[Hit]:
-    """One embed + query per AST chunk; merge, dedupe, threshold."""
+    """One embed + query per AST chunk; merge, dedupe, threshold.
+
+    Each hit records which changed files' chunks retrieved it
+    (``Hit.matched_files``), so the judge reads the code that matched."""
     collection = collection_override or collection_for(repo)
     by_id: dict[str, Hit] = {}
+    files_by_id: dict[str, list[str]] = {}
     for chunk in chunks:
         try:
             vec = embedder.embed_one(chunk.text, input_type="query")
@@ -70,7 +74,14 @@ def retrieve_for_diff(
             existing = by_id.get(h.point_id)
             if existing is None or h.score > existing.score:
                 by_id[h.point_id] = h
-    raw_hits = sorted(by_id.values(), key=lambda h: h.score, reverse=True)
+            files = files_by_id.setdefault(h.point_id, [])
+            if chunk.file_path and chunk.file_path not in files:
+                files.append(chunk.file_path)
+    raw_hits = sorted(
+        (replace(h, matched_files=tuple(files_by_id.get(h.point_id, ())))
+         for h in by_id.values()),
+        key=lambda h: h.score, reverse=True,
+    )
     log.info(
         "learnings retrieve: repo=%s chunks=%d raw_hits=%d threshold=%.3f scores=%s",
         repo, len(chunks), len(raw_hits), threshold,
@@ -86,6 +97,7 @@ def applicability_filter(
     diff_summary: str,
     model: str = "claude-haiku-4-5-20251001",
     keep_max: int = 5,
+    fallback_floor: float | None = None,
 ) -> list[Hit]:
     """Haiku judges each hit. Drop "no"; keep "yes" + "maybe". Spec §5.2.
 
@@ -98,12 +110,20 @@ def applicability_filter(
     would mix "Haiku said yes/maybe" with "Haiku threw — we don't know"
     in the output and silently consume the keep_max budget with
     un-judged hits.
+
+    ``fallback_floor``: the hits may have been retrieved with Jev's lower
+    cosine floor. If Jev is off or fails, re-apply the no-judge floor
+    before Haiku so the Haiku path sees what it always saw.
     """
     if not hits:
         return []
     ranked = _jev_ranked(diff_summary, hits)
     if ranked is not None:
         return ranked[:keep_max]
+    if fallback_floor is not None:
+        hits = apply_threshold(hits, fallback_floor)
+        if not hits:
+            return []
     try:
         verdicts = [
             _judge_applicability(anthropic_client, model, diff_summary, h)
@@ -117,9 +137,13 @@ def applicability_filter(
 def _jev_ranked(diff_summary: str, hits: list[Hit]) -> list[Hit] | None:
     """Phase 7 — Jev classifies every hit, then the survivors are
     re-sorted by P(applies) so the keep_max cut keeps the most applicable
-    learnings rather than the nearest vectors. Hits whose file isn't in
-    the diff can't be judged; they keep their vector order, after the
-    judged ones.
+    learnings rather than the nearest vectors.
+
+    Each hit is judged against the diff of the files whose chunks
+    retrieved it, plus its own file if that is in the diff. A learning
+    captured on another file is judged, not waved through. A hit with no
+    diff at all is only safety-checked and keeps its vector order, after
+    the judged ones.
 
     None means "use Haiku": Jev is off, or it failed on any hit. All or
     nothing for the same reason as the Haiku path — one judge per
@@ -128,10 +152,7 @@ def _jev_ranked(diff_summary: str, hits: list[Hit]) -> list[Hit] | None:
     if not jev_judge.enabled():
         return None
     try:
-        verdicts = jev_judge.judge_hits([
-            (h.payload, _slice_diff_for_file(diff_summary, h.payload.get("file_path", "")))
-            for h in hits
-        ])
+        verdicts = jev_judge.judge_hits([_judge_input(diff_summary, h) for h in hits])
     except Exception as e:  # noqa: BLE001 — boundary; hand back to Haiku
         log.warning("learnings: Jev judge failed (%s); using Haiku", type(e).__name__)
         return None
@@ -142,6 +163,20 @@ def _jev_ranked(diff_summary: str, hits: list[Hit]) -> list[Hit] | None:
     kept = [(h, v) for h, v in zip(hits, verdicts) if v.route != "exclude"]
     kept.sort(key=lambda hv: -hv[1].answers.get("applies", -1.0))  # stable
     return [h for h, _ in kept]
+
+
+def _judge_input(diff_text: str, hit: Hit) -> tuple[dict[str, Any], str, tuple[str, ...]]:
+    """(payload, diff, files) for one hit: the hunks of every file the hit
+    was retrieved for, plus the learning's own file. Files not in the
+    diff contribute nothing; no hunks at all means an empty diff."""
+    candidates = [*hit.matched_files, hit.payload.get("file_path", "")]
+    files, slices = [], []
+    for f in dict.fromkeys(c for c in candidates if c):
+        part = _slice_diff_for_file(diff_text, f)
+        if part:
+            files.append(f)
+            slices.append(part.rstrip("\n"))
+    return hit.payload, "\n".join(slices), tuple(files)
 
 
 def _slice_diff_for_file(diff_text: str, file_path: str) -> str:
@@ -240,14 +275,38 @@ def search_tool_handler(
     *, query: str, repo: str, store: QdrantStore, embedder: Embedder,
     collection_override: str | None = None, k: int = 5,
 ) -> str:
-    """Body of the `search_learnings` tool. Returns an XML-fragment string."""
+    """Body of the `search_learnings` tool. Returns an XML-fragment string.
+
+    With Jev on, twice ``k`` candidates are fetched, each is judged
+    against the query (relevance + the injection check the injected
+    <past_learnings> block gets), and the top ``k`` by P(relevant) are
+    returned. If Jev fails, the plain top-``k`` vector results are
+    returned, as before Phase 7."""
     collection = collection_override or collection_for(repo)
+    use_jev = jev_judge.enabled()
     try:
         vec = embedder.embed_one(query, input_type="query")
-        hits = store.search(collection, query_vector=vec, k=k)
+        hits = store.search(collection, query_vector=vec, k=2 * k if use_jev else k)
     except Exception:
         return "<results/>"
+    if use_jev and hits:
+        hits = _jev_search_ranked(query, hits, k)
     if not hits:
         return "<results/>"
     items = "\n".join(_render_item(i + 1, h) for i, h in enumerate(hits))
     return f"<results>\n{items}\n</results>"
+
+
+def _jev_search_ranked(query: str, hits: list[Hit], k: int) -> list[Hit]:
+    try:
+        verdicts = jev_judge.judge_search(query, [h.payload for h in hits])
+    except Exception as e:  # noqa: BLE001 — boundary; fail open to vectors
+        log.warning("search_learnings: Jev judge failed (%s); vector order",
+                    type(e).__name__)
+        return hits[:k]
+    for h, v in zip(hits, verdicts):
+        log.info("search_learnings jev: id=%s vector=%.3f route=%s %s", h.point_id,
+                 h.score, v.route, {n: round(p, 2) for n, p in v.answers.items()})
+    kept = [(h, v) for h, v in zip(hits, verdicts) if v.route == "include"]
+    kept.sort(key=lambda hv: -hv[1].answers["relevant"])  # stable
+    return [h for h, _ in kept[:k]]

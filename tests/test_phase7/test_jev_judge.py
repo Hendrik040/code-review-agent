@@ -107,10 +107,13 @@ def test_thresholds_are_overridable(jev_says, monkeypatch):
 
 
 def test_unjudgeable_hits_are_kept_after_the_judged_ones(jev_says):
-    calls = jev_says({"lesson 1": {"applies": 0.6}})
+    calls = jev_says({"lesson 0": {"injection": 0.02}, "lesson 1": {"applies": 0.6}})
     out = applicability_filter([_hit(0, "other.py"), _hit(1)],
                                anthropic_client=_haiku("no"), diff_summary=DIFF)
-    assert [h.point_id for h in out] == ["1", "0"] and len(calls) == 1
+    assert [h.point_id for h in out] == ["1", "0"]
+    # The unjudgeable hit still gets the safety question, and only that one.
+    unjudged = next(c for c in calls if c["state"]["past_learning"]["text"] == "lesson 0")
+    assert set(unjudged["questions"]) == {"injection"} and "new_diff" not in unjudged["state"]
 
 
 def test_jev_failure_hands_the_whole_pass_to_haiku(jev_says):

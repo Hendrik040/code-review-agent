@@ -55,6 +55,9 @@ class Hit:
     score: float
     payload: dict[str, Any]
     point_id: str
+    # Files of the new diff whose chunks retrieved this learning (set by
+    # shared.learnings.retrieve_for_diff; empty for tool searches).
+    matched_files: tuple[str, ...] = ()
 
 
 class QdrantStore:

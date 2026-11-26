@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 # ast-grep patterns. $$$ matches any sequence; $NAME matches an identifier.
@@ -37,6 +37,10 @@ class Chunk:
     kind: str                 # "function" | "method" | "module-scope" | "fallback_window"
     line_start: int           # 1-indexed, inclusive
     line_end: int             # 1-indexed, inclusive
+    # Repo-relative path of the file the chunk came from. Retrieval
+    # records it on each hit so the judge can read the diff of the code
+    # that actually matched, not only the learning's own file.
+    file_path: str = ""
 
 
 @dataclass(frozen=True)
@@ -199,7 +203,8 @@ def chunks_for_diff(repo_path: Path, changed: dict[str, list[int]]) -> list[Chun
                     continue
                 seen.add(key)
                 kind = "method" if n.parent_class_line_start is not None else "function"
-                out.append(Chunk(text=n.text, kind=kind, line_start=n.line_start, line_end=n.line_end))
+                out.append(Chunk(text=n.text, kind=kind, line_start=n.line_start,
+                                 line_end=n.line_end, file_path=file_path))
             else:
                 module_scope_lines.setdefault(file_path, []).append(line)
     # Second pass: one module-scope chunk per file (covering all module-
@@ -213,5 +218,5 @@ def chunks_for_diff(repo_path: Path, changed: dict[str, list[int]]) -> list[Chun
         if key in seen:
             continue
         seen.add(key)
-        out.append(c)
+        out.append(replace(c, file_path=file_path))
     return out

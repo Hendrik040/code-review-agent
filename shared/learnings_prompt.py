@@ -77,6 +77,20 @@ def parse_changed_lines(diff_text: str) -> dict[str, list[int]]:
     return {k: v for k, v in out.items() if v}
 
 
+def retrieval_plan(cfg: Any) -> tuple[float, int | None]:
+    """(cosine floor, pool cap) for the injected <past_learnings> search.
+
+    With Jev judging, retrieve down to its lower floor and cap how many
+    hits reach it; Jev, not cosine, decides what reaches the prompt.
+    Without a judge the old floor stays and nothing is capped, since
+    cosine is then the only gate."""
+    from learnings import jev_judge
+
+    if cfg.filter_enabled and jev_judge.enabled():
+        return jev_judge.threshold("vector_floor"), jev_judge.pool_max()
+    return cfg.threshold, None
+
+
 def build_user_prompt_with_learnings(
     repo: Any, base_ref: str, head_ref: str, repo_slug: str | None
 ) -> str:
@@ -116,15 +130,18 @@ def build_user_prompt_with_learnings(
             return base
         store = QdrantStore(url=cfg.qdrant_url, api_key=cfg.qdrant_api_key)
         embedder = VoyageClient(api_key=cfg.voyage_api_key)
+        floor, pool = retrieval_plan(cfg)
         hits = retrieve_for_diff(
             repo=repo_slug, chunks=chunks, store=store, embedder=embedder,
-            per_query_k=cfg.per_query_k, threshold=cfg.threshold,
+            per_query_k=cfg.per_query_k, threshold=floor,
         )
+        if pool is not None:
+            hits = hits[:pool]
         if cfg.filter_enabled and hits:
             ant = anthropic.Anthropic(api_key=cfg.anthropic_api_key)
             hits = applicability_filter(
                 hits, anthropic_client=ant, diff_summary=diff_text,
-                keep_max=cfg.top_k,
+                keep_max=cfg.top_k, fallback_floor=cfg.threshold,
             )
         block = format_for_prompt(hits[: cfg.top_k])
         if not block:
