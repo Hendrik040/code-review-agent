@@ -202,7 +202,8 @@ def test_new_requests_are_accepted_by_the_real_sdk(kind):
     from typesafe_sdk import TypeSafeClient
 
     seen: dict = {}
-    names = ["relevant", "injection"] if kind == "search" else ["injection"]
+    names = (["relevant", "injection", "suppression"] if kind == "search"
+             else ["injection", "suppression"])
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         seen["body"] = json.loads(request.content)
@@ -250,3 +251,47 @@ def test_config_needs_no_qdrant_key_in_local_mode(monkeypatch):
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("QDRANT_API_KEY", raising=False)
     assert config.load().qdrant_url == "file:/tmp/x"
+
+
+
+# --- suppression and risk (Phase 7.2) ------------------------------------------
+
+
+def test_a_suppression_never_reaches_the_prompt_however_well_it_applies(jev_says):
+    jev_says({"lesson 0": {"applies": 0.95, "suppression": 0.9},
+              "lesson 1": {"applies": 0.6}})
+    out = applicability_filter([_hit(0), _hit(1)], anthropic_client=_haiku("yes"),
+                               diff_summary=DIFF)
+    assert [h.point_id for h in out] == ["1"]
+
+
+def test_suppressions_can_be_let_through(jev_says, monkeypatch):
+    monkeypatch.setenv("LEARNINGS_JEV_SUPPRESSION_MAX", "1.0")
+    jev_says({"lesson 0": {"applies": 0.95, "suppression": 0.9}})
+    out = applicability_filter([_hit(0)], anthropic_client=_haiku("no"), diff_summary=DIFF)
+    assert [h.point_id for h in out] == ["0"]
+
+
+def test_unjudged_suppression_is_dropped(jev_says):
+    jev_says({"lesson 0": {"suppression": 0.9}, "lesson 1": {"applies": 0.6}})
+    out = applicability_filter([_hit(0, "gone.py"), _hit(1)],
+                               anthropic_client=_haiku("yes"), diff_summary=DIFF)
+    assert [h.point_id for h in out] == ["1"]
+
+
+def test_search_tool_drops_suppressions(jev_says):
+    jev_says({"lesson 0": {"relevant": 0.9, "suppression": 0.95},
+              "lesson 1": {"relevant": 0.8}})
+    store, embedder = _store([_hit(0), _hit(1)])
+    xml = search_tool_handler(query="q", repo="o/r", store=store, embedder=embedder, k=2)
+    assert "lesson 1" in xml and "lesson 0" not in xml
+
+
+@pytest.mark.parametrize("rank, order", [("applies", ["0", "1"]), ("risk", ["1", "0"])])
+def test_ranking_key_is_switchable(jev_says, monkeypatch, rank, order):
+    monkeypatch.setenv("LEARNINGS_JEV_RANK", rank)
+    jev_says({"lesson 0": {"applies": 0.9, "risk": 0.2},
+              "lesson 1": {"applies": 0.8, "risk": 0.9}})
+    out = applicability_filter([_hit(0), _hit(1)], anthropic_client=_haiku("no"),
+                               diff_summary=DIFF)
+    assert [h.point_id for h in out] == order

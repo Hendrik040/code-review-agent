@@ -161,7 +161,7 @@ def _jev_ranked(diff_summary: str, hits: list[Hit]) -> list[Hit] | None:
         log.info("learnings jev: id=%s vector=%.3f route=%s %s", h.point_id, h.score,
                  v.route, {k: round(p, 2) for k, p in v.answers.items()})
     kept = [(h, v) for h, v in zip(hits, verdicts) if v.route != "exclude"]
-    kept.sort(key=lambda hv: -hv[1].answers.get("applies", -1.0))  # stable
+    kept.sort(key=lambda hv: -jev_judge.rank_score(hv[1].answers))  # stable
     return [h for h, _ in kept]
 
 

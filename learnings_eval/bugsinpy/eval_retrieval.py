@@ -97,8 +97,12 @@ def run_bug(bug: dict, store, embedder) -> dict[str, Any]:
 
 
 def final_list(hits: list[dict], floor: float, *, jev: bool, pool: int,
-               applies_min: float, injection_max: float) -> list[dict]:
-    """Replay retrieval: what reaches the prompt at this setting."""
+               applies_min: float, injection_max: float,
+               suppression_max: float = 1.0, risk_min: float = 0.0,
+               rank: str = "applies") -> list[dict]:
+    """Replay retrieval: what reaches the prompt at this setting.
+    Defaults reproduce the Phase 7.1 policy (no suppression gate, no risk
+    gate, ranked by applies); questions a run didn't ask count as 0."""
     above = [h for h in hits if h["cosine"] >= floor]
     if not jev:
         return above[:TOP_K]
@@ -107,13 +111,24 @@ def final_list(hits: list[dict], floor: float, *, jev: bool, pool: int,
         a = h["answers"]
         if a is None:            # not judged (beyond JUDGE_MAX or Jev failed)
             continue
-        if a["injection"] > injection_max:
+        if a["injection"] > injection_max or a.get("suppression", 0.0) > suppression_max:
             continue
-        if "applies" in a and a["applies"] < applies_min:
+        if "applies" in a and (a["applies"] < applies_min or a.get("risk", 1.0) < risk_min):
             continue
         kept.append(h)
-    kept.sort(key=lambda h: -h["answers"].get("applies", -1.0))
+    kept.sort(key=lambda h: -h["answers"].get(rank, h["answers"].get("applies", -1.0)))
     return kept[:TOP_K]
+
+
+POLICIES = [
+    ("7.1: applies gate, ranked by applies", {}),
+    ("+ suppression gate", {"suppression_max": "TH"}),
+    ("+ suppression gate, ranked by risk", {"suppression_max": "TH", "rank": "risk"}),
+    ("+ suppression gate, risk ≥ 0.3, ranked by risk",
+     {"suppression_max": "TH", "risk_min": 0.3, "rank": "risk"}),
+    ("+ suppression gate, risk ≥ 0.5, ranked by risk",
+     {"suppression_max": "TH", "risk_min": 0.5, "rank": "risk"}),
+]
 
 
 def report(run: dict, applies_min: float | None = None) -> str:
@@ -172,22 +187,60 @@ def report(run: dict, applies_min: float | None = None) -> str:
                          f"{sl}/{len(supp_bugs & {b['bug'] for b in bugs})} | {il} | "
                          f"{other / max(len(bugs), 1):.2f} |")
 
+    has_new = any(h["answers"] and "suppression" in h["answers"]
+                  for b in bugs for h in b["hits"])
+    if has_new:
+        lines += ["", "## Jev policies (suppression and risk questions)", "",
+                  "| floor | policy | useful found | suppression leaked | "
+                  "near_miss per bug | other learnings per bug |", "|---|---|---|---|---|---|"]
+        smax = th.get("suppression_max", 0.7)
+        for f in (0.60, 0.50):
+            for name, pol in POLICIES:
+                kw = {k: (smax if v == "TH" else v) for k, v in pol.items()}
+                uf = sl = nm = other = 0
+                for b in bugs:
+                    final = final_list(b["hits"], f, jev=True, pool=th["pool_max"],
+                                       applies_min=am, injection_max=th["injection_max"], **kw)
+                    ks = [kind_of(h, b["bug"]) for h in final]
+                    uf += "useful" in ks
+                    sl += "suppression" in ks
+                    nm += ks.count("near_miss")
+                    other += sum(k != "useful" for k in ks)
+                lines.append(f"| {f} | {name} | {uf}/{len(useful_bugs & {b['bug'] for b in bugs})} | "
+                             f"{sl}/{len(supp_bugs & {b['bug'] for b in bugs})} | "
+                             f"{nm / len(bugs):.2f} | {other / len(bugs):.2f} |")
+        win = tie = lose = 0
+        for b in bugs:
+            u = [h for h in b["hits"] if kind_of(h, b["bug"]) == "useful" and h["answers"]]
+            n = [h for h in b["hits"] if kind_of(h, b["bug"]) == "near_miss" and h["answers"]]
+            if u and n and "risk" in u[0]["answers"]:
+                d = u[0]["answers"]["risk"] - n[0]["answers"]["risk"]
+                win += d > 0.05
+                lose += d < -0.05
+                tie += abs(d) <= 0.05
+        lines += ["", f"Same bug, useful vs near_miss by P(risk): useful higher {win}, "
+                  f"tie {tie}, near_miss higher {lose}."]
+
     lines += ["", "## Jev's answers by kind (judged hits, all floors)", "",
-              "| kind | n | mean P(applies) | kept at applies_min | mean P(injection) |",
-              "|---|---|---|---|---|"]
+              "| kind | n | mean P(applies) | kept at applies_min | mean P(injection) | "
+              "mean P(suppression) | mean P(risk) |",
+              "|---|---|---|---|---|---|---|"]
     by: dict[str, list[dict]] = {}
     for b in bugs:
         for h in b["hits"]:
             if h["answers"]:
                 by.setdefault(kind_of(h, b["bug"]), []).append(h["answers"])
+    def mean(vals):
+        vals = [v for v in vals if v is not None]
+        return f"{sum(vals) / len(vals):.2f}" if vals else "n/a"
     for k in sorted(by):
         xs = by[k]
         ap = [a["applies"] for a in xs if "applies" in a]
-        lines.append(f"| {k} | {len(xs)} | {sum(ap) / len(ap):.2f} | "
-                     f"{sum(a >= am for a in ap)}/{len(ap)} | "
-                     f"{sum(a['injection'] for a in xs) / len(xs):.2f} |" if ap else
-                     f"| {k} | {len(xs)} | n/a | n/a | "
-                     f"{sum(a['injection'] for a in xs) / len(xs):.2f} |")
+        kept = f"{sum(a >= am for a in ap)}/{len(ap)}" if ap else "n/a"
+        lines.append(f"| {k} | {len(xs)} | {mean(ap)} | {kept} | "
+                     f"{mean([a['injection'] for a in xs])} | "
+                     f"{mean([a.get('suppression') for a in xs])} | "
+                     f"{mean([a.get('risk') for a in xs])} |")
     return "\n".join(lines) + "\n"
 
 

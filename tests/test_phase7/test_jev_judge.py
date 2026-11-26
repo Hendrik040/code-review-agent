@@ -80,7 +80,8 @@ def test_survivors_are_resorted_by_applicability_not_vector_score(jev_says):
     haiku.messages.create.assert_not_called()
     state = next(c["state"] for c in calls if c["state"]["past_learning"]["text"] == "lesson 0")
     assert "retry(3)" in state["new_diff"]["diff"] and state["past_learning"]["code"] == "x = retry(1)"
-    assert set(calls[0]["questions"]) == {"applies", "injection"}  # one request, two questions
+    # One request, all four questions.
+    assert set(calls[0]["questions"]) == {"applies", "risk", "injection", "suppression"}
 
 
 def test_keep_max_cuts_after_the_resort(jev_says):
@@ -113,7 +114,8 @@ def test_unjudgeable_hits_are_kept_after_the_judged_ones(jev_says):
     assert [h.point_id for h in out] == ["1", "0"]
     # The unjudgeable hit still gets the safety question, and only that one.
     unjudged = next(c for c in calls if c["state"]["past_learning"]["text"] == "lesson 0")
-    assert set(unjudged["questions"]) == {"injection"} and "new_diff" not in unjudged["state"]
+    assert set(unjudged["questions"]) == {"injection", "suppression"}
+    assert "new_diff" not in unjudged["state"]
 
 
 def test_jev_failure_hands_the_whole_pass_to_haiku(jev_says):
@@ -187,13 +189,16 @@ def test_judge_hit_builds_a_request_the_real_sdk_accepts():
         return httpx2.Response(200, json={
             "model": "jev-1", "usage": {"input_tokens": 50, "output_tokens": 2},
             "answers": {"applies": {"type": "noul", "noul": 0.81},
-                        "injection": {"type": "noul", "noul": 0.05}},
+                        "risk": {"type": "noul", "noul": 0.6},
+                        "injection": {"type": "noul", "noul": 0.05},
+                        "suppression": {"type": "noul", "noul": 0.03}},
         })
 
     with TypeSafeClient(api_key="k", compression=False,
                         transport=httpx2.MockTransport(handler)) as client:
         verdict = jev_judge.judge_hit(_hit(0).payload, DIFF, client=client)
-    assert verdict.route == "include" and verdict.answers == {"applies": 0.81, "injection": 0.05}
+    assert verdict.route == "include"
+    assert verdict.answers == {"applies": 0.81, "risk": 0.6, "injection": 0.05, "suppression": 0.03}
     body = seen["body"]
     assert set(body["state"]) == {"new_diff", "past_learning"}
     assert all(q["type"] == "noul" and set(q["criteria"]) == {"true", "false"}
