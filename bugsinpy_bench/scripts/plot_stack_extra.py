@@ -2,6 +2,7 @@
 plot_stack.py writes (results/stack_metrics_all100.json):
 
   stack_cost_linear_all100  bugs found over review cost, linear cost axis
+  stack_cost_linear_no_rag_all100  the same without the Jev-judge-only stack
   stack_pr_all100           strict precision over target recall, with F1
                             contours
 
@@ -26,9 +27,9 @@ FOOT = ("Review cost only (Jev cost not counted). Triage routes: 2 Haiku, 26 Son
         "Judge: Sonnet 4.5. Single runs; about ±2 bugs is noise.")
 
 
-def legends(ax, loc_stack: str, loc_setup: str) -> None:
+def legends(ax, loc_stack: str, loc_setup: str, stacks=STACKS) -> None:
     stack_h = [plt.Line2D([], [], color=COLOR[s], marker="o", lw=0, ms=8, label=STACK_NAME[s])
-               for s in STACKS]
+               for s in stacks]
     setup_h = [plt.Line2D([], [], color=MUTED, marker=MARKER[k], lw=0,
                           ms=11 if k == "triage" else 7, label=SETUP_NAME[k]) for k in SETUPS]
     ax.add_artist(ax.legend(handles=stack_h, loc=loc_stack, frameon=False, fontsize=9))
@@ -50,14 +51,10 @@ def point(ax, s, k, x, y, **kw):
                edgecolor="white", linewidth=1.5, zorder=3, **kw)
 
 
-def main() -> int:
-    res = json.loads((RESULTS / "stack_metrics_all100.json").read_text())
-    plt.rcParams.update({"font.size": 10, "axes.edgecolor": MUTED, "axes.labelcolor": INK,
-                         "xtick.color": MUTED, "ytick.color": MUTED, "text.color": INK})
-
-    # 1. Bugs found over cost, linear axis.
+def cost_plot(res: dict, stacks: tuple, out: str) -> None:
+    """Bugs found over cost, linear axis, for the given stacks."""
     fig, ax = plt.subplots(figsize=(11, 6))
-    for s in STACKS:
+    for s in stacks:
         ax.plot([res[s][k]["cost_usd"] for k in MODELS], [res[s][k]["found"] for k in MODELS],
                 color=COLOR[s], lw=1.2, alpha=0.4, zorder=1)
         for k in SETUPS:
@@ -75,8 +72,19 @@ def main() -> int:
     ax.xaxis.set_major_formatter(lambda v, _: f"${v:.0f}")
     ax.set_xlabel("Review cost for 100 bugs (USD)")
     ax.set_ylabel("Bugs found (of 100)")
-    legends(ax, "upper left", "lower right")
-    style(fig, ax, "BugsInPy, 100 bugs: bugs found over cost", "stack_cost_linear_all100")
+    legends(ax, "upper left", "lower right", stacks)
+    style(fig, ax, "BugsInPy, 100 bugs: bugs found over cost", out)
+
+
+def main() -> int:
+    res = json.loads((RESULTS / "stack_metrics_all100.json").read_text())
+    plt.rcParams.update({"font.size": 10, "axes.edgecolor": MUTED, "axes.labelcolor": INK,
+                         "xtick.color": MUTED, "ytick.color": MUTED, "text.color": INK})
+
+    # 1. Bugs found over cost, linear axis: all stacks, then without the
+    # Jev-judge-only stack.
+    cost_plot(res, STACKS, "stack_cost_linear_all100")
+    cost_plot(res, ("base", "cos", "full"), "stack_cost_linear_no_rag_all100")
 
     # 2. Precision over recall, with F1 contours.
     fig, ax = plt.subplots(figsize=(11, 6.5))
