@@ -1,0 +1,43 @@
+# Agent SDK reviewer run 536
+# repo: LocalRepo
+# refs: a6077a179067812766293f9ab4391b5e1499a9c6^..a6077a179067812766293f9ab4391b5e1499a9c6
+# model: claude-haiku-5-5  effort: medium
+# turns: 5
+# cost (USD, harness-reported): 0.008666
+# cost (USD, public API rate for claude-haiku-5-5): n/a
+# usage: {'input_tokens': 10, 'cache_creation_input_tokens': 25115, 'cache_read_input_tokens': 231234, 'output_tokens': 6427, 'output_tokens_details': {'thinking_tokens': 4240}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 25115}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 463, 'cache_read_input_tokens': 55242, 'cache_creation_input_tokens': 3235, 'cache_creation': {'ephemeral_5m_input_tokens': 3235, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 3
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "sanic/app.py",
+    "line": 217,
+    "category": "contract-mismatch",
+    "severity": "high",
+    "summary": "Return the handler from route() and expose routes through a separate internal helper.",
+    "detail": "The public route() and websocket() decorators now return a (routes, handler) tuple, so a decorated function is rebound to a tuple (e.g. `@app.get('/') def index(request)` makes `index` a tuple). This breaks any user code that calls or references the decorated handler, and the same change affects add_route and the shorthand decorators that delegate to route(). Concretely, every `@app.route`/`@app.get`/`@app.websocket` user is hit at import time once the handler name is used afterwards. Keep the public decorators returning `handler`, and have Blueprint.register call an internal helper that returns the route list.",
+    "line_end": null,
+    "suggested_fix": "--- a/sanic/app.py\n+++ b/sanic/app.py\n@@\n-            return routes, handler\n+            return handler\n@@\n-            return routes, handler\n+            return handler"
+  },
+  {
+    "file": "sanic/app.py",
+    "line": 937,
+    "category": "logic",
+    "severity": "high",
+    "summary": "Run request middleware before router lookup, or handle routing failures explicitly.",
+    "detail": "router.get() now runs before _run_request_middleware, so a NotFound or MethodNotSupported raised by routing skips all global request middleware (auth, CORS preflight, etc.) entirely. For example, an unauthenticated GET to a missing path now returns 404 instead of the middleware's 401, and tests/test_blueprint_group.py was edited from GET to PUT to mask this. Restore the original ordering (global request middleware first) or run global request middleware with name=None when routing raises.",
+    "line_end": null,
+    "suggested_fix": "-            handler, args, kwargs, uri, name = self.router.get(request)\n-            response = await self._run_request_middleware(\n-                request, request_name=name\n-            )\n+            try:\n+                handler, args, kwargs, uri, name = self.router.get(request)\n+            except SanicException:\n+                name = None\n+                response = await self._run_request_middleware(request)\n+                raise\n+            response = await self._run_request_middleware(\n+                request, request_name=name\n+            )"
+  },
+  {
+    "file": "sanic/app.py",
+    "line": 1310,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Insert named response middleware at the front so blueprint responses unwind in stack order.",
+    "detail": "register_named_middleware appends response middleware to the back of the deque, so blueprint response middleware runs in registration order while global response middleware (via appendleft) runs in reverse order. Nested blueprint/group response middleware therefore does not unwind like a stack, e.g. a group-level and a blueprint-level response handler run in the wrong order on the same route. Use appendleft for response middleware in register_named_middleware (and keep the global-then-named concatenation consistent with the reverse ordering).",
+    "line_end": null,
+    "suggested_fix": "-                    self.named_response_middleware[_rn].append(middleware)\n+                    self.named_response_middleware[_rn].appendleft(middleware)"
+  }
+]

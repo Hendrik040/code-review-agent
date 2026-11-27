@@ -1,0 +1,53 @@
+# Agent SDK reviewer run 510
+# repo: LocalRepo
+# refs: 4c01c0c4d77348416fff70e00ed6c25955c33ef6^..4c01c0c4d77348416fff70e00ed6c25955c33ef6
+# model: claude-opus-5-5  effort: high
+# turns: 5
+# cost (USD, harness-reported): 0.188411
+# cost (USD, public API rate for claude-opus-5-5): 0.188411
+# usage: {'input_tokens': 10, 'cache_creation_input_tokens': 16622, 'cache_read_input_tokens': 213704, 'output_tokens': 3126, 'output_tokens_details': {'thinking_tokens': 675}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 16622}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 519, 'cache_read_input_tokens': 48101, 'cache_creation_input_tokens': 1688, 'cache_creation': {'ephemeral_5m_input_tokens': 1688, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 4
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "keras/callbacks.py",
+    "line": 627,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Increment `wait` for the non-improving epoch before comparing it against `patience`.",
+    "detail": "The check `self.wait >= self.patience` runs before `self.wait += 1`, so the counter doesn't yet include the current bad epoch and the learning rate drops one epoch later than documented. With `patience=1`, the first non-improving epoch leaves `wait` at 0 (0 >= 1 is false), and the reduction only happens on the second consecutive bad epoch. Count the bad epoch first, then compare; this matches the maintainer convention for patience-style callbacks (past learning #1).",
+    "line_end": 636,
+    "suggested_fix": "-            elif self.cooldown_counter <= 0:\n-                if self.wait >= self.patience:\n+            elif self.cooldown_counter <= 0:\n+                self.wait += 1\n+                if self.wait >= self.patience:\n                     ...\n                         self.cooldown_counter = self.cooldown\n-                self.wait += 1\n+                        self.wait = 0"
+  },
+  {
+    "file": "keras/callbacks.py",
+    "line": 635,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Reset `self.wait = 0` after reducing the learning rate so reductions don't repeat every epoch.",
+    "detail": "After a reduction, `wait` is never reset and only keeps growing, so with the default `cooldown=0` every later non-improving epoch passes `wait >= patience` and cuts the learning rate again. For example, with `factor=0.1` and `cooldown=0`, a plateau of N epochs after the first reduction shrinks the learning rate by 10^N until it hits `min_lr`, ignoring `patience`. Add `self.wait = 0` right after the reduction.",
+    "line_end": null,
+    "suggested_fix": "                         self.cooldown_counter = self.cooldown\n+                        self.wait = 0"
+  },
+  {
+    "file": "keras/callbacks.py",
+    "line": 680,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Pass the configured `separator` to `csv.DictWriter` through a custom dialect so it's actually used.",
+    "detail": "The constructor saves `separator` as `self.sep`, but `csv.DictWriter` is built with the default excel dialect, so the separator is silently ignored. `CSVLogger('log.tsv', separator='\\t')` still writes comma-separated rows. Pass a dialect whose `delimiter` is `self.sep`.",
+    "line_end": null,
+    "suggested_fix": "+            class CustomDialect(csv.excel):\n+                delimiter = self.sep\n-            self.writer = csv.DictWriter(self.csv_file, fieldnames=['epoch'] + self.keys)\n+            self.writer = csv.DictWriter(self.csv_file, fieldnames=['epoch'] + self.keys, dialect=CustomDialect)"
+  },
+  {
+    "file": "keras/callbacks.py",
+    "line": 681,
+    "category": "logic",
+    "severity": "low",
+    "summary": "Write the CSV header only when the file is new or empty, not on every append run.",
+    "detail": "In append mode, `on_epoch_end` calls `writeheader()` unconditionally, so each resumed run inserts another header row partway through the existing log. Any reader that expects a single header, such as pandas `read_csv`, then gets string rows mixed into numeric columns. In `on_train_begin`, decide whether to write the header (only when the file doesn't exist or is empty) and gate `writeheader()` on that.",
+    "line_end": null,
+    "suggested_fix": "     def on_train_begin(self, logs={}):\n         if self.append:\n+            import os\n+            self.append_header = not (os.path.exists(self.filename) and os.path.getsize(self.filename) > 0)\n             self.csv_file = open(self.filename, 'a')\n         else:\n+            self.append_header = True\n             self.csv_file = open(self.filename, 'w')\n...\n-            self.writer.writeheader()\n+            if self.append_header:\n+                self.writer.writeheader()"
+  }
+]
