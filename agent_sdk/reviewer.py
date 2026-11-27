@@ -85,7 +85,7 @@ from shared.findings import (  # noqa: E402
 )
 from shared.prompts import SYSTEM_PROMPT, USER_PROMPT_TEMPLATE  # noqa: E402
 
-MODEL = "claude-opus-4-7"
+MODEL = os.environ.get("REVIEW_MODEL", "claude-opus-4-7")
 MAX_TURNS = 100  # parity with client_sdk/reviewer.py
 # Per-call output budget — informational on the Agent SDK side.
 # ClaudeAgentOptions does not expose a per-call max_tokens equivalent
@@ -304,7 +304,15 @@ def _next_run_id() -> int:
         for p in TRACES_DIR.glob("run_*.txt")
         if (m := re.match(r"run_(\d+)\.txt$", p.name))
     ]
-    return (max(used) + 1) if used else 1
+    # Reserve the number by creating the trace file exclusively, so
+    # parallel sweeps in one checkout never overwrite each other's trace.
+    run_id = (max(used) + 1) if used else 1
+    while True:
+        try:
+            (TRACES_DIR / f"run_{run_id:03d}.txt").open("x").close()
+            return run_id
+        except FileExistsError:
+            run_id += 1
 
 
 def _wrap_text(text: str) -> dict[str, Any]:
@@ -502,6 +510,9 @@ async def _run_async(
 
     options = ClaudeAgentOptions(
         model=model,
+        # Opt-in: a newer Claude Code CLI than the SDK bundles (Opus 5.5
+        # needs 2.1.280+). Unset keeps the bundled CLI, as before.
+        cli_path=os.environ.get("REVIEW_CLI_PATH") or None,
         system_prompt=SYSTEM_PROMPT_AGENT_SDK,
         mcp_servers={"reviewer": server},
         # Phase 4 — every tool the agent can call is now an MCP proxy
