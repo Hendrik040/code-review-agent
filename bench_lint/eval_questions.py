@@ -22,7 +22,9 @@ sys.path.insert(0, str(ROOT))
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
-from shared import jev  # noqa: E402
+from shared import jev, pr_summary  # noqa: E402
+
+WITH_SUMMARY = "--summary" in sys.argv
 
 HERE = Path(__file__).parent
 CLONES = ROOT / "bugsinpy_bench/dataset/upstream_clones"
@@ -71,11 +73,20 @@ def ask(bug: dict) -> dict:
     entries = json.loads((ROOT / "bugsinpy_bench/dataset/prepared_pilot30.json").read_text()) + json.loads(
         (ROOT / "bugsinpy_bench/dataset/prepared_rest70.json").read_text())
     e = next(x for x in entries if x["project"] == p and x["bug_id"] == int(n))
-    diff = subprocess.run(["git", "-C", str(CLONES / p), "diff", "--unified=3", "--no-color",
+    full = subprocess.run(["git", "-C", str(CLONES / p), "diff", "--unified=3", "--no-color",
                            e["introducing_commit"] + "^", e["introducing_commit"]],
-                          capture_output=True, text=True).stdout[:24_000]
-    state = {"diff": diff, "warnings": {w["id"]: {k: w[k] for k in ("tool", "code", "message", "file", "line",
-                                                                    "line_text")} for w in ws}}
+                          capture_output=True, text=True).stdout
+    diff = full[:24_000]
+    state = {"diff": diff}
+    if WITH_SUMMARY:
+        s = pr_summary.get(full)
+        if s:
+            state["pr_summary"] = {
+                "source": "machine summary written by Haiku from the diff; may be wrong",
+                **{k: s[k] for k in ("what_changed", "behavior_before_after", "interfaces_touched",
+                                     "data_touched", "error_handling_changes")}}
+    state["warnings"] = {w["id"]: {k: w[k] for k in ("tool", "code", "message", "file", "line",
+                                                     "line_text")} for w in ws}
     qs = {f"{q}__{w['id']}": {"type": "noul", "instructions": t.format(wid=w["id"])}
           for q, t in QUESTIONS.items() for w in ws}
     resp = jev.ask(state, qs, timeout=60)
@@ -95,7 +106,7 @@ def main() -> int:
             rows.append({"label": b["label"], "tool": w["tool"], "code": w["code"], "message": w["message"],
                          "line": w["line"], "positive": pos,
                          **{q: a.get(f"{q}__{w['id']}") for q in QUESTIONS}})
-    (HERE / "eval_questions.json").write_text(json.dumps(rows, indent=1) + "\n")
+    (HERE / ("eval_questions_summary.json" if WITH_SUMMARY else "eval_questions.json")).write_text(json.dumps(rows, indent=1) + "\n")
 
     pos = [r for r in rows if r["positive"]]
     print(f"{len(rows)} warnings, {len(pos)} positive ({sorted({r['label'] for r in pos})})")
