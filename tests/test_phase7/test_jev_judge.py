@@ -67,11 +67,11 @@ def test_off_without_a_key_and_with_the_haiku_switch(monkeypatch):
 # --- retrieval: classify, drop, re-sort -----------------------------------
 
 
-def test_survivors_are_resorted_by_applicability_not_vector_score(jev_says):
+def test_survivors_are_resorted_by_risk_not_vector_score(jev_says):
     calls = jev_says({
-        "lesson 0": {"applies": 0.45},   # best vector score, weakest match
-        "lesson 1": {"applies": 0.10},   # dropped
-        "lesson 2": {"applies": 0.97},   # worst vector score, best match
+        "lesson 0": {"applies": 0.45, "risk": 0.4},   # best vector score, weakest match
+        "lesson 1": {"applies": 0.10, "risk": 0.9},   # dropped: applies gates first
+        "lesson 2": {"applies": 0.97, "risk": 0.8},   # worst vector score, best match
     })
     haiku = _haiku("no")
     out = applicability_filter([_hit(0), _hit(1), _hit(2)],
@@ -85,8 +85,8 @@ def test_survivors_are_resorted_by_applicability_not_vector_score(jev_says):
 
 
 def test_keep_max_cuts_after_the_resort(jev_says):
-    jev_says({"lesson 0": {"applies": 0.5}, "lesson 1": {"applies": 0.9},
-              "lesson 2": {"applies": 0.7}})
+    jev_says({"lesson 0": {"applies": 0.5, "risk": 0.5}, "lesson 1": {"applies": 0.9, "risk": 0.9},
+              "lesson 2": {"applies": 0.7, "risk": 0.7}})
     out = applicability_filter([_hit(0), _hit(1), _hit(2)], anthropic_client=_haiku("no"),
                                diff_summary=DIFF, keep_max=2)
     assert [h.point_id for h in out] == ["1", "2"]

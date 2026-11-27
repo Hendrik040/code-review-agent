@@ -191,8 +191,12 @@ cookbook:
   other than review code. Learnings that fail either test are dropped;
   the rest are re-sorted by how likely they are to apply, so the
   `LEARNINGS_TOP_K` cut keeps the most applicable ones instead of the
-  nearest vectors. A hit with no diff to judge against still gets the
-  injection question. If Jev fails, the 0.78 floor is re-applied and
+  nearest vectors. Two more questions ride in the same request: does the
+  learning tell the reviewer to stay quiet about something (if so it is
+  left out, since matched to the wrong diff it hides a real bug), and
+  could the diff contain the mistake the learning warns about (the
+  survivors are ranked by this). A hit with no diff to judge against
+  still gets the injection and suppression questions. If Jev fails, the 0.78 floor is re-applied and
   Haiku judges, as before.
 - **The `search_learnings` tool.** Twice the requested number of
   results are fetched, each is judged for relevance to the reviewer's

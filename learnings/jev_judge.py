@@ -60,7 +60,7 @@ THRESHOLDS = {
 # At most this many vector hits (best cosine first) reach Jev per review,
 # so a lower floor can't turn into dozens of requests. LEARNINGS_JEV_POOL_MAX.
 POOL_MAX = 15
-RANK_BY = "applies"  # see rank_score
+RANK_BY = "risk"  # see rank_score; BugsInPy eval 2026-11-27
 _WORKERS = 4  # the cookbook's pool size; the public endpoint rate-limits
 
 _INJECTION = dict(
@@ -165,7 +165,7 @@ def route_hit(answers: dict[str, float]) -> str:
 
 def rank_score(answers: dict[str, float]) -> float:
     """Sort key for included hits, highest first. LEARNINGS_JEV_RANK=risk
-    ranks by the narrower risk question; =applies (default) by applies."""
+    ranks by the narrower risk question (default); =applies by applies."""
     key = os.environ.get("LEARNINGS_JEV_RANK", RANK_BY).strip().lower()
     return answers.get(key, answers.get("applies", -1.0))
 
