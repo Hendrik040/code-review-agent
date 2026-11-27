@@ -1,0 +1,43 @@
+# Agent SDK reviewer run 762
+# repo: LocalRepo
+# refs: 4129ff2717cc6e6fa51d70cc4e6c31d56ef8e2c9^..4129ff2717cc6e6fa51d70cc4e6c31d56ef8e2c9
+# model: claude-opus-5-5  effort: high
+# turns: 4
+# cost (USD, harness-reported): 0.191171
+# cost (USD, public API rate for claude-opus-5-5): 0.191171
+# usage: {'input_tokens': 8, 'cache_creation_input_tokens': 17488, 'cache_read_input_tokens': 158393, 'output_tokens': 3601, 'output_tokens_details': {'thinking_tokens': 1315}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 17488}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 713, 'cache_read_input_tokens': 46578, 'cache_creation_input_tokens': 1602, 'cache_creation': {'ephemeral_5m_input_tokens': 1602, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 3
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "thefuck/utils.py",
+    "line": 183,
+    "category": "contract-mismatch",
+    "severity": "high",
+    "summary": "Replace `with shelve.open(...)` with explicit open/try/finally close so Python 2.7/3.3 work.",
+    "detail": "`shelve.Shelf` only became a context manager in Python 3.4, so on Python 2.7 and 3.3 (both still supported per setup.py, tox.ini and .travis.yml) the `with` statement fails with AttributeError for `__exit__`/`__enter__`. The failure happens in `Bash.get_aliases` and `Zsh.get_aliases`, which now go through `@cache` and are reached from `get_all_executables` and alias expansion, so thefuck crashes for every bash/zsh user on those Python versions (the unit tests miss this because they mock `shelve.open` with a contextmanager). Either use `contextlib.closing(shelve.open(cache_path))` or open the shelf and close it explicitly in a try/finally.",
+    "line_end": null,
+    "suggested_fix": "-        with shelve.open(cache_path) as db:\n+        db = shelve.open(cache_path)\n+        try:\n             ...\n+        finally:\n+            db.close()"
+  },
+  {
+    "file": "thefuck/utils.py",
+    "line": 178,
+    "category": "security",
+    "severity": "medium",
+    "summary": "Move the pickle-backed cache out of the shared temp dir into a per-user directory such as ~/.thefuck.",
+    "detail": "`tempfile.gettempdir()` is the world-shared `/tmp` on Linux, and `shelve` unpickles stored values, so another local user can create `/tmp/.thefuck-cache*` first and either fill it with a malicious pickle that runs code as the victim when `get_aliases` reads it, or leave it unwritable so every run fails with a dbm/permission error. Any bash/zsh user on a multi-user Linux host runs into this as soon as `cache` reads `db[key]['value']`. Store the cache under the user's home or settings directory (or a 0700 per-user directory) and fall back to calling `fn` directly if the shelf can't be opened.",
+    "line_end": null,
+    "suggested_fix": "-        cache_path = os.path.join(tempfile.gettempdir(), '.thefuck-cache')\n+        cache_path = os.path.join(os.path.expanduser('~'), '.thefuck', '.thefuck-cache')"
+  },
+  {
+    "file": "thefuck/utils.py",
+    "line": 179,
+    "category": "logic",
+    "severity": "low",
+    "summary": "Build the cache key from `fn.__module__` plus `__qualname__`/`__name__` instead of splitting repr on 'at'.",
+    "detail": "`repr(fn).split('at')[0]` cuts at the first 'at' substring anywhere in the repr, so functions whose names contain 'at' (e.g. `update_x`, `format_y`) get cut short and can share a key, and on Python 2 the repr leaves out the class (`<function get_aliases at ...>`), so `Bash.get_aliases` and `Zsh.get_aliases` share the key `thefuck.shells.<function get_aliases `. When keys collide, one shell's cached aliases are returned for another, or results get mixed up whenever the etags happen to match. Use `getattr(fn, '__qualname__', fn.__name__)` together with the module (and the class name, for methods on Python 2) as the key.",
+    "line_end": null,
+    "suggested_fix": "-        key = '{}.{}'.format(fn.__module__, repr(fn).split('at')[0])\n+        key = '{}.{}'.format(fn.__module__, getattr(fn, '__qualname__', fn.__name__))"
+  }
+]

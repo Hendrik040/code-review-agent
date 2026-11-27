@@ -1,0 +1,63 @@
+# Agent SDK reviewer run 729
+# repo: LocalRepo
+# refs: a3d6fc6defb9cd690a5f66a18130a3aa080f402d^..a3d6fc6defb9cd690a5f66a18130a3aa080f402d
+# model: claude-sonnet-5-5  effort: high
+# turns: 10
+# cost (USD, harness-reported): 0.185178
+# cost (USD, public API rate for claude-sonnet-5-5): 0.185178
+# usage: {'input_tokens': 20, 'cache_creation_input_tokens': 25551, 'cache_read_input_tokens': 442502, 'output_tokens': 7701, 'output_tokens_details': {'thinking_tokens': 2907}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 25551}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 665, 'cache_read_input_tokens': 54780, 'cache_creation_input_tokens': 1579, 'cache_creation': {'ephemeral_5m_input_tokens': 1579, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 5
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "tornado/httpserver.py",
+    "line": 193,
+    "category": "logic",
+    "severity": "high",
+    "summary": "Accumulate chunks in _ServerRequestProcessor.data_received instead of asserting the body is empty.",
+    "detail": "The diff makes HTTP1Connection._read_body handle Transfer-Encoding: chunked for server requests and call delegate.data_received once per chunk, but _ServerRequestProcessor.data_received still does `assert not self.request.body` and overwrites the body. A client sending a chunked POST with two or more non-empty chunks hits the AssertionError on the second chunk (or silently loses data under python -O), killing the connection handling coroutine. Fix by appending chunks to a buffer and setting request.body in finish(), and also enforce a max body size on chunked uploads, which currently bypass the Content-Length check against max_buffer_size.",
+    "line_end": null,
+    "suggested_fix": "def data_received(self, chunk):\n    self._chunks.append(chunk)\n\ndef finish(self):\n    self.request.body = b''.join(self._chunks)\n    ..."
+  },
+  {
+    "file": "tornado/http1connection.py",
+    "line": 97,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Return after the recursive 1xx call (or set skip_body) so the interim response isn't processed as a second message.",
+    "detail": "For a client 1xx response, _process_message recurses to handle the real response, which reads the body, calls delegate.finish() and waits on _finish_future. The outer frame then does not skip the body and goes on to _read_body for the 1xx headers, which has no Content-Length, so it calls read_until_close and then delegate.finish() a second time. Any 100/1xx reply to a request (for example Expect: 100-continue) therefore triggers a duplicate read and finish on an already-closed stream (StreamClosedError), and headers_received/header_callback are also invoked twice.",
+    "line_end": null,
+    "suggested_fix": "if code >= 100 and code < 200:\n    yield self._process_message(delegate, is_client, method=method)\n    raise gen.Return(True)"
+  },
+  {
+    "file": "tornado/http1connection.py",
+    "line": 50,
+    "category": "error",
+    "severity": "medium",
+    "summary": "Report malformed-response BadRequestException to the client delegate instead of silently closing, and keep the client's close callback.",
+    "detail": "HTTP1Connection.__init__ replaces the stream close callback that _HTTPConnection installed (`self.stream.set_close_callback(self._on_close)`) with its own _on_connection_close. When _process_message catches BadRequestException (for example malformed response headers) on the client path, it only logs, closes the stream and returns False. No exception or final callback reaches _HTTPConnection, so fetch() hangs until request_timeout, or forever if no timeout is set. Re-raise as an error or have _HTTPConnection chain its close handling through HTTP1Connection.set_close_callback.",
+    "line_end": null,
+    "suggested_fix": ""
+  },
+  {
+    "file": "tornado/http1connection.py",
+    "line": 209,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Make _parse_headers handle bare-LF line endings now that the header regex accepts \\r?\\n\\r?\\n.",
+    "detail": "_process_message reads headers with read_until_regex(b\"\\r?\\n\\r?\\n\"), but _parse_headers still locates the end of the start line with data.find(\"\\r\\n\"). With an LF-only response (which the old client _on_headers handled via partition(\"\\n\")), eol is -1, so start_line drops its last character and the first header is mangled or raises. The client then fails with a bogus status line or assertion, a regression from the old client behaviour. Fix by splitting on \"\\n\" and stripping a trailing \"\\r\".",
+    "line_end": null,
+    "suggested_fix": ""
+  },
+  {
+    "file": "tornado/http1connection.py",
+    "line": 86,
+    "category": "logic",
+    "severity": "low",
+    "summary": "Skip body reading for 204 responses (and 1xx) on the client path.",
+    "detail": "The old client treated 204 and 1xx as bodiless, but the new _process_message only sets skip_body for HEAD and 304. A 204 response with no Content-Length, or with Content-Length: 0, falls into _read_body_until_close. The fetch then blocks until the server closes the connection, and hangs on servers that ignore Connection: close. Add `code == 204` to the skip_body conditions.",
+    "line_end": null,
+    "suggested_fix": "if code == 304 or code == 204:\n    skip_body = True"
+  }
+]

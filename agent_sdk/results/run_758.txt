@@ -1,0 +1,73 @@
+# Agent SDK reviewer run 758
+# repo: LocalRepo
+# refs: 4e7eceaa3afafe8585c3b680ec4f3d18b0c0e897^..4e7eceaa3afafe8585c3b680ec4f3d18b0c0e897
+# model: claude-haiku-5-5  effort: medium
+# turns: 7
+# cost (USD, harness-reported): 0.011317
+# cost (USD, public API rate for claude-haiku-5-5): n/a
+# usage: {'input_tokens': 14, 'cache_creation_input_tokens': 18292, 'cache_read_input_tokens': 282647, 'output_tokens': 12405, 'output_tokens_details': {'thinking_tokens': 7252}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 18292}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 596, 'cache_read_input_tokens': 48942, 'cache_creation_input_tokens': 1957, 'cache_creation': {'ephemeral_5m_input_tokens': 1957, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 6
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 37,
+    "category": "security",
+    "severity": "high",
+    "summary": "Restrict side_effect deletions to normalized relative paths that stay inside the cwd.",
+    "detail": "side_effect calls os.remove on every raw archive member name, so entries like '../x' or '/home/u/.bashrc' delete files outside the project. This runs from run_rule (thefuck/main.py:138-140) once the user confirms, so an untrusted zip containing '../../.bashrc' deletes that file when the user accepts the suggested `-d` fix. Skip any name that is absolute or has '..' components after os.path.normpath, and only remove paths that resolve under os.getcwd().",
+    "line_end": null,
+    "suggested_fix": "```diff\n-        for file in archive.namelist():\n-            os.remove(file)\n+        base = os.path.realpath(os.getcwd())\n+        for name in archive.namelist():\n+            target = os.path.realpath(os.path.join(base, name))\n+            if os.path.isfile(target) and target.startswith(base + os.sep):\n+                os.remove(target)\n```"
+  },
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 37,
+    "category": "error",
+    "severity": "medium",
+    "summary": "Skip directory and missing entries in side_effect instead of calling os.remove on each name.",
+    "detail": "os.remove raises on the trailing-slash folder entries that `zip -r` writes (IsADirectoryError or PermissionError) and on entries already absent (FileNotFoundError), and run_rule calls side_effect before put_to_history and print (thefuck/main.py:139-140), so the exception aborts after confirmation. This triggers for any zip with a folder entry such as 'project/', because _is_bad_zip (line 8) counts that entry toward its >1 threshold and so the rule matches it. Skip names ending in '/' and only remove entries that os.path.isfile reports as existing.",
+    "line_end": null,
+    "suggested_fix": "```diff\n-        for file in archive.namelist():\n-            os.remove(file)\n+        for name in archive.namelist():\n+            if not name.endswith('/') and os.path.isfile(name):\n+                os.remove(name)\n```"
+  },
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 26,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Match the -d flag as a token, not a substring, so archive names containing '-d' still match.",
+    "detail": "`'-d' not in command.script` is a substring test, so any archive name containing '-d' such as 'my-data.zip' or 'web-deploy.zip' silently disables the rule. Trigger: `unzip my-data.zip` fails on a bad zip and no `-d my-data` suggestion is ever produced. Test the parsed tokens instead, e.g. `'-d' not in command.script_parts`, so only a real flag suppresses the rule.",
+    "line_end": null,
+    "suggested_fix": "```diff\n-            and '-d' not in command.script\n+            and '-d' not in command.script_parts\n```"
+  },
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 16,
+    "category": "logic",
+    "severity": "low",
+    "summary": "Use shell-aware splitting and quote the directory name when building the new command.",
+    "detail": "`command.script.split()` breaks a quoted archive name like \"my archive.zip\" into fragments, so _zip_file returns a nonexistent path and the rule never fires for it. get_new_command (line 31) also interpolates the directory unquoted into `-d`, so any name with spaces or shell metacharacters would produce a broken command if it ever resolved. Build the name from command.script_parts and pass the directory through shlex.quote.",
+    "line_end": null,
+    "suggested_fix": "```diff\n-    for c in command.script.split()[1:]:\n+    for c in command.script_parts[1:]:\n```\n```diff\n-    return '{} -d {}'.format(command.script, _zip_file(command)[:-4])\n+    return '{} -d {}'.format(command.script, shlex.quote(_zip_file(command)[:-4]))\n```"
+  },
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 31,
+    "category": "logic",
+    "severity": "low",
+    "summary": "Insert -d right after the unzip invocation instead of appending it to a compound command.",
+    "detail": "get_new_command appends ' -d <dir>' to the entire script, so a chained failure such as `unzip a.zip && make` becomes `unzip a.zip && make -d a`, which leaves the unzip extracting into the cwd and passes a bogus flag to make. This triggers when the match passes on a compound command and the user confirms the suggestion. Restrict the rule to scripts without shell operators, or insert `-d <dir>` immediately after the unzip token.",
+    "line_end": null,
+    "suggested_fix": ""
+  },
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 27,
+    "category": "resource",
+    "severity": "low",
+    "summary": "Avoid opening the archive in match; defer the zip check to get_new_command.",
+    "detail": "match opens the archive through _is_bad_zip for every command that starts with unzip, so a missing or mistyped archive raises inside match each time and gets logged via rule_failed (thefuck/main.py:117). A bare `unzip` makes _zip_file return None, so ZipFile(None) errors on every such command. Move the archive inspection out of match, or guard the call so it only runs once the argument is a plausible existing zip path.",
+    "line_end": null,
+    "suggested_fix": ""
+  }
+]

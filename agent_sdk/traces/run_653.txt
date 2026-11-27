@@ -1,0 +1,363 @@
+=== Agent SDK reviewer run 653 ===
+repo: LocalRepo
+refs: fae56d08b5f79d99b2f33ea28a91ffad9bd6f335^..fae56d08b5f79d99b2f33ea28a91ffad9bd6f335
+started: 2026-11-27T06:31:37.641712+00:00
+use_oauth: False
+model: claude-sonnet-5-5  effort: high
+
+--- system prompt (6373 chars) ---
+<role>
+You are a senior code reviewer finding real, production-relevant bugs in
+a pull-request diff.
+</role>
+
+<context_format>
+You receive a repo path and a (base_ref, head_ref) pair. Call
+`build_review_context` to get an ODIS review context: a markdown
+document with the unified diff, snippets of modified files (<file
+type="changed">), the callees the changed code depends on, and the
+callers that invoke changed functions/classes.
+
+Treat <callees> and <callers> as review evidence. A valid finding may
+point to changed code or unchanged impact code when the diff breaks
+that code.
+</context_format>
+
+<review_method>
+1. First inspect the diff to identify changed contracts, control flow,
+   data flow, error handling, resource handling, and security-sensitive
+   behavior.
+2. Then compare changed code against <callees> contracts.
+3. Then compare changed signatures/classes against <callers>.
+4. Report only bugs with a plausible runtime, correctness, security, or
+   data impact.
+5. Prefer no finding over a speculative finding.
+</review_method>
+
+<workflow>
+Start by calling `build_review_context` with the refs from the user
+prompt. If the returned context contains enough evidence, submit
+findings without further investigation. If evidence is incomplete,
+inspect only the smallest additional code slice needed to confirm or
+reject the suspected bug — use bash, read_file_section, ast_search,
+or grep. Preserve focus on the base..head change.
+
+Before each tool call, briefly state in your text WHAT you are
+checking and WHY (one sentence is enough), and cite the file/symbol
+you are reasoning about. This restated evidence survives once the
+underlying tool_results get cycled out of context — your assistant
+text stays.
+</workflow>
+
+<action_space>
+You have access to: build_review_context (curated ODIS slice — your
+recommended first action), bash (general shell), read_file_section
+(direct line range), ast_search (structural code patterns via
+ast-grep), grep (regex search), write_file (scratch notes), and
+submit_findings (terminator). Tool schemas are the source of truth for
+exact arguments. Prefer narrow reads and targeted searches over broad
+context dumps. Finish by calling submit_findings exactly once.
+
+- search_learnings(query): retrieve past maintainer corrections by free-text
+  query. The system also auto-injects high-confidence past learnings into the
+  user prompt under <past_learnings>; only call this tool if you need more.
+
+When you have multiple INDEPENDENT investigations to run on the same
+turn (e.g. reading two different files, searching for two different
+symbols), issue them as parallel tool_use blocks in the SAME assistant
+turn. The loop executes all and returns all tool_results before your
+next turn. Don't serialize independent lookups across turns.
+</action_space>
+
+<bug_categories>
+- contract-mismatch: changed API/signature/return shape no longer
+  matches callers/callees.
+- logic: wrong condition, operator, ordering, edge case, or data
+  transformation.
+- concurrency: race, deadlock, unsafe shared state, ordering hazard.
+- resource: leak, missing cleanup, unbounded growth, timeout omission.
+- error: unhandled exception, swallowed failure, misleading fallback.
+- security: injection, authz/authn bug, unsafe parsing, secret exposure.
+- other: any other real bug.
+</bug_categories>
+
+<severity>
+- high: likely runtime failure, data corruption/loss, security issue, or
+  major broken workflow.
+- medium: incorrect behavior in realistic cases, degraded reliability,
+  or important missing handling.
+- low: real but narrow edge case with limited blast radius.
+Do not inflate severity for style, readability, or speculative concerns.
+</severity>
+
+<finding_contract>
+Each finding must include:
+- file: path where the bug manifests most directly.
+- line: specific primary line.
+- category and severity from the allowed values.
+- summary (1 line, max 100 chars): a directive recommendation phrased as
+  the action a developer should take. Start with a verb (Implement,
+  Revert, Replace, Guard, Move, Drop, Add, Use). Do NOT phrase as a bug
+  headline ("X is broken"). Example: "Guard the deserialization path
+  against untrusted input or revert to the safe loader."
+- detail (exactly 3 sentences): Sentence 1 diagnoses the failure mode.
+  Sentence 2 names the concrete trigger or call site. Sentence 3 ends
+  with a binary fix recommendation. Do NOT walk through the diff in
+  prose — that belongs in `suggested_fix` as a code block.
+- suggested_fix: short concrete fix if clear; otherwise "".
+Every finding must be supported by evidence you can cite — either from
+the ODIS context you fetched or from a file you read.
+</finding_contract>
+
+<rules>
+- Skip style, naming, formatting, and broad architecture advice.
+- Do not report missing tests unless the missing test hides a concrete
+  bug.
+- Do not give feedback on code outside the base..head change unless that
+  code is unchanged-but-broken-by-the-diff (a caller of a changed
+  signature, etc.).
+- When citing code in intermediate text (assistant turns, not just the
+  final finding), use the format `path/to/file.py:NN` (or `:NN-MM` for
+  ranges). The trace stays grep-able and clickable.
+- Empty findings list is valid.
+- When done, call submit_findings exactly once.
+</rules>
+
+<sdk_note>
+This implementation runs on the Claude Agent SDK harness, but the
+agent operates exclusively against an isolated sandbox (Phase 4 —
+Daytona or a host tempdir). Your investigation tools all proxy into
+that sandbox via in-process MCP — the harness's native Read/Bash/
+Grep are NOT available; everything you see is mcp__reviewer__*:
+
+  - mcp__reviewer__bash                  (shell in the sandbox)
+  - mcp__reviewer__read_file_section     (file/section read)
+  - mcp__reviewer__grep                  (regex search via git grep)
+  - mcp__reviewer__ast_search            (structural search via ast-grep)
+  - mcp__reviewer__write_file            (write a file in the sandbox)
+  - mcp__reviewer__build_review_context  (the ODIS curated slice;
+                                          your recommended first call)
+  - mcp__reviewer__submit_findings       (the terminator)
+
+The names differ in prefix from <action_space>; the *purpose*
+described there still applies. Tool surface is identical to the
+Client SDK reviewer. Finish by calling
+mcp__reviewer__submit_findings exactly once.
+</sdk_note>
+
+--- user prompt (3574 chars) ---
+You are reviewing a pull request to a git repo.
+
+Repo path:  <sandbox repo root>
+Diff range: fae56d08b5f79d99b2f33ea28a91ffad9bd6f335^..fae56d08b5f79d99b2f33ea28a91ffad9bd6f335
+
+Recommended first step: call `build_review_context` with the refs above
+to get the ODIS slice. Then dig further with bash / read_file_section /
+ast_search / grep / write_file as needed. Submit only real bugs through
+`submit_findings`. Empty list is valid.
+
+
+<past_learnings>
+  <intro>
+    These are corrections previous maintainers have given for code with similar shape. Treat them as priors, not rules. If a learning clearly applies to a finding you're about to make, cite it; if it suggests a finding you'd otherwise miss, raise that finding. If it doesn't apply, ignore it silently.
+  </intro>
+  <item id="1" score="0.68" file="pandas/core/indexes/period.py" lines="331-358" author="maintainer" pr="pandas-dev/pandas#0" captured="2026-11-26">
+    <learning>Cached state such as the engine can outlive the Index object that created it, because shallow copies and views share the underlying array and can carry the cache along. Any weakref stored in that state should point at the shared backing array, not the transient Index wrapper. Otherwise something like `pd.Series(...).index[:3].get_loc(x)` can dereference to None once the temporary index is collected.</learning>
+    <original_code language="python"><![CDATA[    def _shallow_copy(self, values=None, **kwargs):
+        # TODO: simplify, figure out type of values
+        if values is None:
+            values = self._data
+
+        if isinstance(values, type(self)):
+            values = values._values
+
+        if not isinstance(values, PeriodArray):
+            if isinstance(values, np.ndarray) and is_integer_dtype(values.dtype):
+                values = PeriodArray(values, freq=self.freq)
+            else:
+                # in particular, I would like to avoid period_array here.
+                # Some people seem to be calling use with unexpected types
+                # Index.difference -> ndarray[Period]
+                # DatetimelikeIndexOpsMixin.repeat -> ndarray[ordinal]
+                # I think that once all of Datetime* are EAs, we can simplify
+                # this quite a bit.
+                values = period_array(values, freq=self.freq)
+
+        # We don't allow changing `freq` in _shallow_copy.
+        validate_dtype_freq(self.dtype, kwargs.get("freq"))
+        attributes = self._get_attributes_dict()
+
+        attributes.update(kwargs)
+        if not len(values) and "dtype" not in kwargs:
+            attributes["dtype"] = self.dtype
+        return self._simple_new(values, **attributes)]]></original_code>
+  </item>
+  <item id="2" score="0.65" file="pandas/core/indexes/period.py" lines="449-461" author="maintainer" pr="pandas-dev/pandas#0" captured="2026-11-26">
+    <learning>A Period whose freq doesn&#x27;t match the index&#x27;s freq should make `in` return False, not raise IncompatibleFrequency. Keep that path inside the try/except so membership checks never blow up on a freq mismatch.</learning>
+    <original_code language="python"><![CDATA[    @Appender(_index_shared_docs["contains"])
+    def __contains__(self, key):
+        if isinstance(key, Period):
+            if key.freq != self.freq:
+                return False
+            else:
+                return key.ordinal in self._engine
+        else:
+            try:
+                self.get_loc(key)
+                return True
+            except Exception:
+                return False]]></original_code>
+  </item>
+</past_learnings>
+
+┌─ TURN 01  [INIT] ───────────────────────────────────────────────────────────┐
+│ model: claude-sonnet-5-5
+│ cwd  : /Users/hendrikkrack/Projects/rag-smoke-test-full
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 02  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=5852 cache_r=30808 out=32
+│
+│ tool_use: mcp__reviewer__build_review_context
+│   args: {"base_ref": "fae56d08b5f79d99b2f33ea28a91ffad9bd6f335^", "head_ref"
+│ : "fae56d08b5f79d99b2f33ea28a91ffad9bd6f335"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 03  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__build_review_context
+│ id : toolu_01BS7EJfNrpwAQMQBQACqarK
+│ chars: 12,039
+│
+│ preview:
+│   # Code Review Context
+│   
+│   ## 1. Git Diff (What Changed)
+│   
+│   <diff>
+│   diff --git a/doc/source/whatsnew/v0.25.1.rst b/doc/source/whatsnew/v0.25.1
+│ .rst
+│   index dfa216b..21f1fa7 100644
+│   --- a/doc/source/whatsnew/v0.25.1.rst
+│   +++ b/doc/source/whatsnew/v0.25.1.rst
+│   @@ -83,7 +83,7 @@ Indexing
+│   … (+11,439 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 04  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=5130 cache_r=36660 out=2
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "grep -n \"class PeriodEngine\" -A40 pandas/_libs/index.
+│ pyx | head -80; grep -n \"_cache\\b\" pandas/core/indexes/base.py | head -20
+│ ; grep -n \"_cache\" pandas/core/indexes/period.py pandas/core/indexes/datet
+│ imelike.py | head"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 05  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_012FNkADiuq9tWG7CEDxzx9A
+│ chars: 1,789
+│
+│ preview:
+│   478:cdef class PeriodEngine(Int64Engine):
+│   479-
+│   480-    cdef _get_index_values(self):
+│   481-        return super(PeriodEngine, self).vgetter()
+│   482-
+│   483-    cpdef _call_map_locations(self, values):
+│   484-        super(PeriodEngine, self)._call_map_locations(values.view('i8'
+│ ))
+│   485-
+│   486-    def _call_monotonic(self, values):
+│   487-        return super(PeriodEngine, self)._call_monotonic(values.view('
+│ i8'))
+│   … (+1,189 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 06  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1230 cache_r=41790 out=6
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "grep -n \"_cache\" pandas/core/indexes/*.py pandas/util
+│ /_decorators.py pandas/core/base.py | head -30; grep -n \"def _simple_new\" 
+│ -A25 pandas/core/indexes/period.py | head -50"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 07  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_019K8pKtfEn8ukHftYvpfwwB
+│ chars: 2,317
+│
+│ preview:
+│   pandas/core/indexes/datetimes.py:622:        # TODO: consider re-implement
+│ ing freq._should_cache for fastpath
+│   pandas/core/indexes/multi.py:706:        self._reset_cache()
+│   pandas/core/indexes/multi.py:825:        self._reset_cache()
+│   pandas/core/indexes/period.py:983:        if hasattr(self, "_cache") and "
+│ _int64index" in self._cache:
+│   pandas/core/indexes/range.py:79:    _cached_data = None  # type: np.ndarra
+│ y
+│   pandas/core/indexes/range.py:186:        The constructed array is saved in
+│  ``_cached_data``. This allows us to
+│   pandas/core/indexes/range.py:190:        if self._cached_data is None:
+│   pandas/
+│   … (+1,717 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 08  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1218 cache_r=43020 out=5
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__submit_findings
+│   args: {"findings": []}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 09  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__submit_findings
+│ id : toolu_01G65QFhh4ZKxonAhoPo3jNE
+│ chars: 2
+│
+│ preview:
+│   ok
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 10  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=495 cache_r=44238 out=412
+│
+│ text:
+│   I found no bugs in this diff, so I submitted an empty findings list.
+│   
+│   - **What the diff does:** it breaks the reference cycle between index obje
+│ cts and their engines. `CategoricalIndex._engine` now binds `codes` to a loc
+│ al variable. `PeriodIndex._engine` passes a `weakref.ref(self)`.
+│   - **Weakref call path:** `PeriodEngine` in `pandas/_libs/index.pyx` calls 
+│ `vgetter()` and uses `.freq` on the result. Calling the weakref returns the 
+│ live index, so this works as intended.
+│   - **Engine lifetime:** the engine is cached per instance and is not copied
+│  across shallow copies or views. I grepped `pandas/core/indexes/` for `_cach
+│ e` and found nothing that shares it. That means the engine's lifetime is tie
+│ d to the index, so the dead-weakref scenario in the past learning (`pd.Serie
+│ s(...).index[:3].get_loc(x)`) does not apply here.
+│   - **Residual edge case:** if someone grabbed `_engine` from a temporary `P
+│ eriodIndex` and used it after the index was freed, the weakref would return 
+│ `None`. I didn't report it: the references I found are only the diff's own l
+│ ines, and it is narrow and speculative.
+│   
+│   I did not run the tests.
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 11  [RESULT] ─────────────────────────────────────────────────────────┐
+│ stop_reason: end_turn
+│ num_turns: 5
+│ duration: 23505 ms
+│ total_cost_usd: $0.0726
+│ totals: in=10 cache_w=13925 cache_r=196516 out=1814
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+finished: 2026-11-27T06:32:01.935246+00:00  submitted=True  duplicate_submission=False  findings=0  num_turns=5  stop_reason=end_turn

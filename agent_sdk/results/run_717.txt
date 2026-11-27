@@ -1,0 +1,33 @@
+# Agent SDK reviewer run 717
+# repo: LocalRepo
+# refs: 6e0927ec352ac5d05332eb9b86b7a84d4a6fbde4^..6e0927ec352ac5d05332eb9b86b7a84d4a6fbde4
+# model: claude-opus-5-5  effort: high
+# turns: 3
+# cost (USD, harness-reported): 0.200967
+# cost (USD, public API rate for claude-opus-5-5): 0.200967
+# usage: {'input_tokens': 6, 'cache_creation_input_tokens': 22280, 'cache_read_input_tokens': 116713, 'output_tokens': 3310, 'output_tokens_details': {'thinking_tokens': 1449}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 22280}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 612, 'cache_read_input_tokens': 50397, 'cache_creation_input_tokens': 2575, 'cache_creation': {'ephemeral_5m_input_tokens': 2575, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 2
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "pandas/io/parquet.py",
+    "line": 110,
+    "category": "resource",
+    "severity": "medium",
+    "summary": "Close the S3File opened with mode='wb' after pyarrow writes the table so the upload is flushed.",
+    "detail": "For S3 paths `get_filepath_or_buffer(path, mode='wb')` now returns an open s3fs `S3File`, and s3fs only uploads the buffered data when that file is closed. pyarrow's `write_table` doesn't own a file object it was passed, so it won't close it. Nothing in `PyArrowImpl.write` closes it either, so `df.to_parquet('s3://bucket/key', engine='pyarrow')` relies on garbage collection to finalize the upload, which is unreliable on non-refcounting interpreters or when an exception holds a reference. Should `PyArrowImpl.write` close the handle explicitly after writing? Yes.",
+    "line_end": null,
+    "suggested_fix": "        path, _, _ = get_filepath_or_buffer(path, mode='wb')\n        try:\n            ... write_table(...)\n        finally:\n            if is_s3_url(orig_path):\n                path.close()"
+  },
+  {
+    "file": "pandas/io/parquet.py",
+    "line": 218,
+    "category": "logic",
+    "severity": "low",
+    "summary": "Strip the s3n/s3a scheme before passing the path to s3fs open, and close the probe S3File.",
+    "detail": "The fastparquet read path passes the raw URL to `s3.s3.open`, but s3fs only strips the `s3://` prefix. `pandas.io.s3._strip_schema` would normally handle the other schemes and is skipped here. So `read_parquet('s3n://bucket/key', engine='fastparquet')` or an `s3a://` URL, both accepted by `is_s3_url`, resolves to a bogus bucket such as `s3n:`, and the `S3File` opened at line 217 only to reach its filesystem is never closed. Should this use the stripped path (`_strip_schema(path)`) for `ParquetFile` and close the probe handle? Yes.",
+    "line_end": 217,
+    "suggested_fix": "            s3, _, _ = get_filepath_or_buffer(path)\n            s3.close()\n            from pandas.io.s3 import _strip_schema\n            parquet_file = self.api.ParquetFile(_strip_schema(path), open_with=s3.s3.open)"
+  }
+]

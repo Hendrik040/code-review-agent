@@ -1,0 +1,53 @@
+# Agent SDK reviewer run 619
+# repo: LocalRepo
+# refs: 7a1b9005c220afb9271d20a73e168cf18d0cd631^..7a1b9005c220afb9271d20a73e168cf18d0cd631
+# model: claude-haiku-5-5  effort: medium
+# turns: 4
+# cost (USD, harness-reported): 0.006233
+# cost (USD, public API rate for claude-haiku-5-5): n/a
+# usage: {'input_tokens': 8, 'cache_creation_input_tokens': 15351, 'cache_read_input_tokens': 157195, 'output_tokens': 5483, 'output_tokens_details': {'thinking_tokens': 3566}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 15351}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 475, 'cache_read_input_tokens': 44912, 'cache_creation_input_tokens': 2993, 'cache_creation': {'ephemeral_5m_input_tokens': 2993, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 4
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "keras/preprocessing/sequence.py",
+    "line": 320,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Derive the sample window length from the actual range instead of length // sampling_rate.",
+    "detail": "When length is not divisible by sampling_rate, range(rows[j] - length, rows[j], sampling_rate) yields ceil(length / sampling_rate) points, but _empty_batch allocates length // sampling_rate rows, so the assignment raises a broadcast ValueError. This fires for any configuration such as length=10, sampling_rate=3 on the first batch. Compute the row count as len(range(0, length, sampling_rate)) in _empty_batch, or reject non-divisible length/sampling_rate in __init__.",
+    "line_end": null,
+    "suggested_fix": "-        samples_shape = [num_rows, self.length // self.sampling_rate]\n+        samples_shape = [num_rows, len(range(0, self.length, self.sampling_rate))]"
+  },
+  {
+    "file": "keras/preprocessing/sequence.py",
+    "line": 290,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Make the default end_index exclusive so the final data row is usable as a target.",
+    "detail": "The default end_index = len(data) - 1 is consumed by np.arange and np.random.randint, which treat it as exclusive, so row len(data)-1 is never generated as a target. With the test configuration (50 rows, length=10, sampling_rate=2, batch_size=2) row 49 is silently dropped, and the same happens for every default-constructed generator. Set the default to len(data), or document end_index as exclusive and update the default accordingly.",
+    "line_end": null,
+    "suggested_fix": "-            end_index = len(data) - 1\n+            end_index = len(data)"
+  },
+  {
+    "file": "keras/preprocessing/sequence.py",
+    "line": 306,
+    "category": "other",
+    "severity": "low",
+    "summary": "Pass dtype=self.data.dtype and self.targets.dtype to np.empty in _empty_batch.",
+    "detail": "np.empty defaults to float64, so integer data or targets are returned as floats from every batch, which changes the dtype contract of the generator. This affects any user feeding integer arrays, such as token ids or class labels, into TimeseriesGenerator. Pass dtype=self.data.dtype and dtype=self.targets.dtype to the two np.empty calls so batches keep the input dtype.",
+    "line_end": null,
+    "suggested_fix": "-        return np.empty(samples_shape), np.empty(targets_shape)\n+        return (np.empty(samples_shape, dtype=self.data.dtype),\n+                np.empty(targets_shape, dtype=self.targets.dtype))"
+  },
+  {
+    "file": "keras/preprocessing/sequence.py",
+    "line": 303,
+    "category": "error",
+    "severity": "low",
+    "summary": "Convert data and targets with np.asarray in __init__ or drop list support from the docstring.",
+    "detail": "The docstring says data may be any indexable such as a list, but _empty_batch reads self.data.shape and self.targets.shape, which raises AttributeError for plain Python lists. A user passing a list of rows hits this on the first __getitem__ call rather than at construction. Wrap data and targets in np.asarray in __init__, or restrict the documented input type to numpy arrays.",
+    "line_end": null,
+    "suggested_fix": "-        self.data = data\n-        self.targets = targets\n+        self.data = np.asarray(data)\n+        self.targets = np.asarray(targets)"
+  }
+]

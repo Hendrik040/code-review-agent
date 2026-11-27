@@ -1,0 +1,43 @@
+# Agent SDK reviewer run 705
+# repo: LocalRepo
+# refs: 720d263a9daa7a45e52a31d14ed9db1179c89cda^..720d263a9daa7a45e52a31d14ed9db1179c89cda
+# model: claude-opus-5-5  effort: high
+# turns: 8
+# cost (USD, harness-reported): 0.276850
+# cost (USD, public API rate for claude-opus-5-5): 0.276850
+# usage: {'input_tokens': 14, 'cache_creation_input_tokens': 22134, 'cache_read_input_tokens': 309619, 'output_tokens': 5210, 'output_tokens_details': {'thinking_tokens': 2612}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 22134}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 662, 'cache_read_input_tokens': 51266, 'cache_creation_input_tokens': 1560, 'cache_creation': {'ephemeral_5m_input_tokens': 1560, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 3
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "pandas/core/internals/managers.py",
+    "line": 606,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Run the object-dtype convert step on the last iteration even when its mask matches nothing.",
+    "detail": "When the final `to_replace` entry matches no element, the block is appended unchanged, so `convert` (which is only True for `i == src_len`) never runs and object columns produced by earlier replacements keep object dtype. For example, `pd.Series(['a','b']).replace({'a': 1, 'b': 2, 'z': 3})` used to return int64, because the old `b.replace(..., convert=True)` path always converted object blocks, but now it returns object dtype. Track whether any replacement happened and call `b.convert(by_item=True, numeric=False)` on object blocks at the last step even when `m.any()` is False.",
+    "line_end": 609,
+    "suggested_fix": "-                    if m.any():\n-                        new_rb = _extend_blocks(result, new_rb)\n-                    else:\n-                        new_rb.append(b)\n+                    if m.any():\n+                        new_rb = _extend_blocks(result, new_rb)\n+                    elif convert and b.is_object:\n+                        new_rb = _extend_blocks(b.convert(by_item=True, numeric=False, copy=not inplace), new_rb)\n+                    else:\n+                        new_rb.append(b)"
+  },
+  {
+    "file": "pandas/core/internals/managers.py",
+    "line": 1917,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Use re.search (matching the ObjectBlock rx.search/rx.sub semantics) instead of re.match for the regex mask.",
+    "detail": "The precomputed regex mask uses `re.match`, which only matches at the start of the string, but the actual replacement in `ObjectBlock._replace_single` uses `rx.search`/`rx.sub`, which match anywhere. So any element whose match is not at position 0 gets a False mask and is now skipped entirely. For example, `pd.Series(['xab']).replace(['ab'], ['Z'], regex=True)` goes through `replace_list` and used to return 'xZ' but now leaves 'xab' unchanged. Switch the mask predicate to `re.search` (or `re.compile(b).search`) so it agrees with the substitution semantics.",
+    "line_end": 1919,
+    "suggested_fix": "-        op = np.vectorize(lambda x: bool(re.match(b, x)) if isinstance(x, str)\n-                          else False)\n+        op = np.vectorize(lambda x: bool(re.search(b, x)) if isinstance(x, str)\n+                          else False)"
+  },
+  {
+    "file": "pandas/core/internals/managers.py",
+    "line": 1918,
+    "category": "error",
+    "severity": "low",
+    "summary": "Guard the regex mask against non-string/non-pattern to_replace entries and fall back to equality.",
+    "detail": "With `regex=True`, every `src_list` entry goes through `re.match(b, x)`, even entries that are not regex-compilable. A non-string key raises `TypeError: first argument must be string or compiled pattern` when it is compared with string elements, and it never matches non-string elements. Before this change, `_replace_single` sent non-compilable `to_replace` values to equality-based `Block.replace`, so a call like `pd.Series(['a', 1]).replace([1], ['b'], regex=True)` used to work and now crashes or skips the value. Use equality comparison when `b` is not `is_re_compilable`.",
+    "line_end": null,
+    "suggested_fix": "-    if not regex:\n+    if not regex or not is_re_compilable(b):\n         op = lambda x: operator.eq(x, b)"
+  }
+]

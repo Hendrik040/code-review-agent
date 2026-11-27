@@ -1,0 +1,330 @@
+=== Agent SDK reviewer run 736 ===
+repo: LocalRepo
+refs: 617d41f216ae195d630897d89cdf2fc9fc6fe91b^..617d41f216ae195d630897d89cdf2fc9fc6fe91b
+started: 2026-11-27T06:51:03.972938+00:00
+use_oauth: False
+model: claude-sonnet-5-5  effort: high
+
+--- system prompt (6373 chars) ---
+<role>
+You are a senior code reviewer finding real, production-relevant bugs in
+a pull-request diff.
+</role>
+
+<context_format>
+You receive a repo path and a (base_ref, head_ref) pair. Call
+`build_review_context` to get an ODIS review context: a markdown
+document with the unified diff, snippets of modified files (<file
+type="changed">), the callees the changed code depends on, and the
+callers that invoke changed functions/classes.
+
+Treat <callees> and <callers> as review evidence. A valid finding may
+point to changed code or unchanged impact code when the diff breaks
+that code.
+</context_format>
+
+<review_method>
+1. First inspect the diff to identify changed contracts, control flow,
+   data flow, error handling, resource handling, and security-sensitive
+   behavior.
+2. Then compare changed code against <callees> contracts.
+3. Then compare changed signatures/classes against <callers>.
+4. Report only bugs with a plausible runtime, correctness, security, or
+   data impact.
+5. Prefer no finding over a speculative finding.
+</review_method>
+
+<workflow>
+Start by calling `build_review_context` with the refs from the user
+prompt. If the returned context contains enough evidence, submit
+findings without further investigation. If evidence is incomplete,
+inspect only the smallest additional code slice needed to confirm or
+reject the suspected bug — use bash, read_file_section, ast_search,
+or grep. Preserve focus on the base..head change.
+
+Before each tool call, briefly state in your text WHAT you are
+checking and WHY (one sentence is enough), and cite the file/symbol
+you are reasoning about. This restated evidence survives once the
+underlying tool_results get cycled out of context — your assistant
+text stays.
+</workflow>
+
+<action_space>
+You have access to: build_review_context (curated ODIS slice — your
+recommended first action), bash (general shell), read_file_section
+(direct line range), ast_search (structural code patterns via
+ast-grep), grep (regex search), write_file (scratch notes), and
+submit_findings (terminator). Tool schemas are the source of truth for
+exact arguments. Prefer narrow reads and targeted searches over broad
+context dumps. Finish by calling submit_findings exactly once.
+
+- search_learnings(query): retrieve past maintainer corrections by free-text
+  query. The system also auto-injects high-confidence past learnings into the
+  user prompt under <past_learnings>; only call this tool if you need more.
+
+When you have multiple INDEPENDENT investigations to run on the same
+turn (e.g. reading two different files, searching for two different
+symbols), issue them as parallel tool_use blocks in the SAME assistant
+turn. The loop executes all and returns all tool_results before your
+next turn. Don't serialize independent lookups across turns.
+</action_space>
+
+<bug_categories>
+- contract-mismatch: changed API/signature/return shape no longer
+  matches callers/callees.
+- logic: wrong condition, operator, ordering, edge case, or data
+  transformation.
+- concurrency: race, deadlock, unsafe shared state, ordering hazard.
+- resource: leak, missing cleanup, unbounded growth, timeout omission.
+- error: unhandled exception, swallowed failure, misleading fallback.
+- security: injection, authz/authn bug, unsafe parsing, secret exposure.
+- other: any other real bug.
+</bug_categories>
+
+<severity>
+- high: likely runtime failure, data corruption/loss, security issue, or
+  major broken workflow.
+- medium: incorrect behavior in realistic cases, degraded reliability,
+  or important missing handling.
+- low: real but narrow edge case with limited blast radius.
+Do not inflate severity for style, readability, or speculative concerns.
+</severity>
+
+<finding_contract>
+Each finding must include:
+- file: path where the bug manifests most directly.
+- line: specific primary line.
+- category and severity from the allowed values.
+- summary (1 line, max 100 chars): a directive recommendation phrased as
+  the action a developer should take. Start with a verb (Implement,
+  Revert, Replace, Guard, Move, Drop, Add, Use). Do NOT phrase as a bug
+  headline ("X is broken"). Example: "Guard the deserialization path
+  against untrusted input or revert to the safe loader."
+- detail (exactly 3 sentences): Sentence 1 diagnoses the failure mode.
+  Sentence 2 names the concrete trigger or call site. Sentence 3 ends
+  with a binary fix recommendation. Do NOT walk through the diff in
+  prose — that belongs in `suggested_fix` as a code block.
+- suggested_fix: short concrete fix if clear; otherwise "".
+Every finding must be supported by evidence you can cite — either from
+the ODIS context you fetched or from a file you read.
+</finding_contract>
+
+<rules>
+- Skip style, naming, formatting, and broad architecture advice.
+- Do not report missing tests unless the missing test hides a concrete
+  bug.
+- Do not give feedback on code outside the base..head change unless that
+  code is unchanged-but-broken-by-the-diff (a caller of a changed
+  signature, etc.).
+- When citing code in intermediate text (assistant turns, not just the
+  final finding), use the format `path/to/file.py:NN` (or `:NN-MM` for
+  ranges). The trace stays grep-able and clickable.
+- Empty findings list is valid.
+- When done, call submit_findings exactly once.
+</rules>
+
+<sdk_note>
+This implementation runs on the Claude Agent SDK harness, but the
+agent operates exclusively against an isolated sandbox (Phase 4 —
+Daytona or a host tempdir). Your investigation tools all proxy into
+that sandbox via in-process MCP — the harness's native Read/Bash/
+Grep are NOT available; everything you see is mcp__reviewer__*:
+
+  - mcp__reviewer__bash                  (shell in the sandbox)
+  - mcp__reviewer__read_file_section     (file/section read)
+  - mcp__reviewer__grep                  (regex search via git grep)
+  - mcp__reviewer__ast_search            (structural search via ast-grep)
+  - mcp__reviewer__write_file            (write a file in the sandbox)
+  - mcp__reviewer__build_review_context  (the ODIS curated slice;
+                                          your recommended first call)
+  - mcp__reviewer__submit_findings       (the terminator)
+
+The names differ in prefix from <action_space>; the *purpose*
+described there still applies. Tool surface is identical to the
+Client SDK reviewer. Finish by calling
+mcp__reviewer__submit_findings exactly once.
+</sdk_note>
+
+--- user prompt (3893 chars) ---
+You are reviewing a pull request to a git repo.
+
+Repo path:  <sandbox repo root>
+Diff range: 617d41f216ae195d630897d89cdf2fc9fc6fe91b^..617d41f216ae195d630897d89cdf2fc9fc6fe91b
+
+Recommended first step: call `build_review_context` with the refs above
+to get the ODIS slice. Then dig further with bash / read_file_section /
+ast_search / grep / write_file as needed. Submit only real bugs through
+`submit_findings`. Empty list is valid.
+
+
+<past_learnings>
+  <intro>
+    These are corrections previous maintainers have given for code with similar shape. Treat them as priors, not rules. If a learning clearly applies to a finding you're about to make, cite it; if it suggests a finding you'd otherwise miss, raise that finding. If it doesn't apply, ignore it silently.
+  </intro>
+  <item id="1" score="0.99" file="tornado/auth.py" lines="624-670" author="maintainer" pr="tornadoweb/tornado#0" captured="2026-11-26">
+    <learning>`all_args.update(args)` sits inside the `if access_token:` block, so any extra query arguments are silently dropped when no access token is given. Since this is now a public generic OAuth2 helper and not Facebook-only, dedent that line so query args are always sent.</learning>
+    <original_code language="python"><![CDATA[    @_auth_return_future
+    def oauth2_request(self, url, callback, access_token=None,
+                       post_args=None, **args):
+        """Fetches the given URL auth an OAuth2 access token.
+
+        If the request is a POST, ``post_args`` should be provided. Query
+        string arguments should be given as keyword arguments.
+
+        Example usage:
+
+        ..testcode::
+
+            class MainHandler(tornado.web.RequestHandler,
+                              tornado.auth.FacebookGraphMixin):
+                @tornado.web.authenticated
+                @tornado.gen.coroutine
+                def get(self):
+                    new_entry = yield self.oauth2_request(
+                        "https://graph.facebook.com/me/feed",
+                        post_args={"message": "I am posting from my Tornado application!"},
+                        access_token=self.current_user["access_token"])
+
+                    if not new_entry:
+                        # Call failed; perhaps missing permission?
+                        yield self.authorize_redirect()
+                        return
+                    self.finish("Posted a message!")
+
+        .. testoutput::
+           :hide:
+
+        .. versionadded:: 4.3
+        """
+        all_args = {}
+        if access_token:
+            all_args["access_token"] = access_token
+            all_args.update(args)
+
+        if all_args:
+            url += "?" + urllib_parse.urlencode(all_args)
+        callback = functools.partial(self._on_facebook_request, callback)
+        http = self.get_auth_http_client()
+        if post_args is not None:
+            http.fetch(url, method="POST", body=urllib_parse.urlencode(post_args),
+                       callback=callback)
+        else:
+            http.fetch(url, callback=callback)]]></original_code>
+  </item>
+  <item id="2" score="0.60" file="tornado/test/web_test.py" lines="156-162" author="maintainer" pr="tornadoweb/tornado#0" captured="2026-11-26">
+    <learning>Please use the narrow assertion helpers (assertEqual, assertIn) instead of assertTrue(a == b). Then a failure shows both values in the log. Also keep each handler next to the test case that uses it rather than adding it to a shared module-level list.</learning>
+    <original_code language="python"><![CDATA[    def test_set_cookie(self):
+        response = self.fetch("/set")
+        self.assertEqual(sorted(response.headers.get_list("Set-Cookie")),
+                         ["bytes=zxcv; Path=/",
+                          "str=asdf; Path=/",
+                          "unicode=qwer; Path=/",
+                          ])]]></original_code>
+  </item>
+</past_learnings>
+
+┌─ TURN 01  [INIT] ───────────────────────────────────────────────────────────┐
+│ model: claude-sonnet-5-5
+│ cwd  : /Users/hendrikkrack/Projects/rag-smoke-test-full
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 02  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=5937 cache_r=30808 out=32
+│
+│ tool_use: mcp__reviewer__build_review_context
+│   args: {"base_ref": "617d41f216ae195d630897d89cdf2fc9fc6fe91b^", "head_ref"
+│ : "617d41f216ae195d630897d89cdf2fc9fc6fe91b"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 03  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__build_review_context
+│ id : toolu_01MLhRpbx3KL6Fs3utyshXFb
+│ chars: 23,959
+│
+│ preview:
+│   # Code Review Context
+│   
+│   ## 1. Git Diff (What Changed)
+│   
+│   <diff>
+│   diff --git a/tornado/auth.py b/tornado/auth.py
+│   index 800b10a..ebf0ecd 100644
+│   --- a/tornado/auth.py
+│   +++ b/tornado/auth.py
+│   @@ -621,6 +621,72 @@ class OAuth2Mixin(object):
+│   … (+23,359 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 04  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=9300 cache_r=36745 out=3
+│
+│ thinking: (omitted)
+│
+│ text:
+│   Checking whether `_on_facebook_request` still exists anywhere, since the d
+│ iff removes it but `oauth2_request` still references it.
+│
+│ tool_use: mcp__reviewer__grep
+│   args: {"pattern": "_on_facebook_request|_on_oauth2_request"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 05  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__grep
+│ id : toolu_01McKQ5TJQHMWj3SwmLbKpb3
+│ chars: 165
+│
+│ preview:
+│   tornado/auth.py:664:        callback = functools.partial(self._on_facebook
+│ _request, callback)
+│   tornado/auth.py:672:    def _on_oauth2_request(self, future, response):
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 06  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=256 cache_r=46045 out=33
+│
+│ tool_use: mcp__reviewer__submit_findings
+│   args: {"findings": [{"file": "tornado/auth.py", "line": 664, "category": "
+│ contract-mismatch", "severity": "high", "summary": "Use self._on_oauth2_requ
+│ est in oauth2_request; _on_facebook_request was deleted and no longer exists
+│ .", "detail": "`oaut…
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 07  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__submit_findings
+│ id : toolu_01VZyUmVYF8ELmsVKQAyeLP2
+│ chars: 2
+│
+│ preview:
+│   ok
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 08  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=642 cache_r=46301 out=294
+│
+│ text:
+│   I submitted two findings on `tornado/auth.py`. I only grepped for the meth
+│ od names and did not run any code or tests.
+│   
+│   - **High, line 664:** `oauth2_request` still builds its callback from `sel
+│ f._on_facebook_request`. The diff deletes that method and adds `_on_oauth2_r
+│ equest` instead, so a grep finds no definition of the old name. Any call to 
+│ `oauth2_request`, including `FacebookGraphMixin.facebook_request`, which now
+│  delegates to it, would raise AttributeError. The fix is to point the callba
+│ ck at `self._on_oauth2_request`.
+│   - **Medium, line 660:** `all_args.update(args)` sits inside the `if access
+│ _token:` block, so extra query arguments are dropped when no access token is
+│  passed. That matters now that `oauth2_request` is a public generic helper. 
+│ The fix is to dedent that line. This matches the earlier maintainer correcti
+│ on on the same code.
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 09  [RESULT] ─────────────────────────────────────────────────────────┐
+│ stop_reason: end_turn
+│ num_turns: 4
+│ duration: 10701 ms
+│ total_cost_usd: $0.0688
+│ totals: in=8 cache_w=16135 cache_r=159899 out=1241
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+finished: 2026-11-27T06:51:15.678051+00:00  submitted=True  duplicate_submission=False  findings=2  num_turns=4  stop_reason=end_turn

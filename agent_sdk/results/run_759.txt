@@ -1,0 +1,53 @@
+# Agent SDK reviewer run 759
+# repo: LocalRepo
+# refs: 4e7eceaa3afafe8585c3b680ec4f3d18b0c0e897^..4e7eceaa3afafe8585c3b680ec4f3d18b0c0e897
+# model: claude-opus-5-5  effort: high
+# turns: 6
+# cost (USD, harness-reported): 0.183236
+# cost (USD, public API rate for claude-opus-5-5): 0.183236
+# usage: {'input_tokens': 12, 'cache_creation_input_tokens': 11963, 'cache_read_input_tokens': 224963, 'output_tokens': 3919, 'output_tokens_details': {'thinking_tokens': 846}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 11963}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 547, 'cache_read_input_tokens': 40307, 'cache_creation_input_tokens': 2348, 'cache_creation': {'ephemeral_5m_input_tokens': 2348, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 4
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 37,
+    "category": "error",
+    "severity": "high",
+    "summary": "Guard os.remove in side_effect: skip directory entries and missing files instead of crashing mid-cleanup.",
+    "detail": "side_effect calls os.remove on every name in archive.namelist(), which raises IsADirectoryError/PermissionError on directory entries (names ending in '/') and FileNotFoundError on entries that were never extracted (e.g. the user declined an overwrite prompt). run_rule in thefuck/main.py:139-140 calls rule.side_effect without any exception handling, so an archive like `a.txt, sub/, sub/b.txt` deletes some files, then crashes, and never prints the corrected command. Either skip directory entries and ignore missing files (catch OSError per entry), or the cleanup will keep aborting partway.",
+    "line_end": null,
+    "suggested_fix": "-        for file in archive.namelist():\n-            os.remove(file)\n+        for file in archive.namelist():\n+            if file.endswith('/'):\n+                continue\n+            try:\n+                os.remove(file)\n+            except OSError:\n+                pass"
+  },
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 27,
+    "category": "error",
+    "severity": "medium",
+    "summary": "Guard match against missing/non-zip archives and a None archive name before opening ZipFile.",
+    "detail": "_zip_file returns None when the script has no positional argument (e.g. `unzip` or `unzip -l`), and _is_bad_zip opens the file without checking that it exists or is a real zip, so zipfile.ZipFile raises TypeError, FileNotFoundError or BadZipfile. The most common failed unzip, a mistyped archive name ('cannot find or open foo.zip'), hits this path on every run; main.get_matched_rule catches the exception but logs.rule_failed prints a full traceback to stderr. Add an existence/None check and catch zipfile.BadZipfile so match returns False, or users will keep seeing traceback noise.",
+    "line_end": null,
+    "suggested_fix": "-def _is_bad_zip(file):\n-    with zipfile.ZipFile(file, 'r') as archive:\n-        return len(archive.namelist()) > 1\n+def _is_bad_zip(file):\n+    if not file or not os.path.isfile(file):\n+        return False\n+    try:\n+        with zipfile.ZipFile(file, 'r') as archive:\n+            return len(archive.namelist()) > 1\n+    except zipfile.BadZipfile:\n+        return False"
+  },
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 31,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Use shell-aware splitting for the archive name and shell-quote it in the generated -d command.",
+    "detail": "_zip_file splits command.script on whitespace, so an archive typed as `unzip \"my archive.zip\"` or `unzip my\\ archive.zip` gives a wrong token (with quotes still attached, or only part of the name). That token then fails in match and side_effect, and get_new_command puts the unquoted name after -d, producing a broken command for names with spaces or shell metacharacters. Use shlex.split / the Command's script parts to read the name, and quote() it when building the new command, or such filenames will keep producing broken suggestions.",
+    "line_end": 16,
+    "suggested_fix": "-    return '{} -d {}'.format(command.script, _zip_file(command)[:-4])\n+    return '{} -d {}'.format(command.script, quote(_zip_file(command)[:-4]))"
+  },
+  {
+    "file": "thefuck/rules/dirty_unzip.py",
+    "line": 26,
+    "category": "logic",
+    "severity": "low",
+    "summary": "Check for a standalone -d argument instead of a substring match on the whole script.",
+    "detail": "`'-d' not in command.script` is a substring test, so any archive or path containing '-d' (e.g. `unzip my-docs.zip`, `unzip site-data.zip`) is treated as already having a destination flag. For those common hyphenated names the rule never matches, even when the archive is dirty. Check the split arguments for an exact '-d' token, or the rule will silently skip these archives.",
+    "line_end": null,
+    "suggested_fix": "-            and '-d' not in command.script\n+            and '-d' not in command.script.split()"
+  }
+]

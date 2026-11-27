@@ -1,0 +1,71 @@
+# === BENCH RUN ===
+# bench: bugsinpy v1
+# sweep_id: sweep_2026-11-27_full_haiku55_medium_rest70
+# bug: pandas#121
+# bug_source: blame
+# sdk: agent_sdk
+# effort: medium
+# model: claude-haiku-5-5
+# branch: claude/bench-full-stack
+# harness_git_rev: c6047adfd854668af48065e08cc04498a59a4d0e
+# prepared_path: bugsinpy_bench/dataset/prepared_rest70.json
+# prepared_sha256_16: 436c243a84d3c075
+# upstream_repo: pandas-dev/pandas
+# introducing_commit: 720d263a9daa7a45e52a31d14ed9db1179c89cda
+# fixed_commit: 958756af5cb40658e975a70d29089b68aea93040
+# base_ref: 720d263a9daa7a45e52a31d14ed9db1179c89cda^
+# head_ref: 720d263a9daa7a45e52a31d14ed9db1179c89cda
+# started: 2026-11-27T06:44:37+00:00
+# finished: 2026-11-27T06:46:03+00:00
+# duration_s: 86.3
+# cost_usd: 0.0184
+# num_turns: 16
+# num_findings: 3
+# file_hit_strict: Y
+# line_hit_strict: N
+# exit_reason: submit_findings
+# === END BENCH ===
+
+# Agent SDK reviewer run 704
+# repo: LocalRepo
+# refs: 720d263a9daa7a45e52a31d14ed9db1179c89cda^..720d263a9daa7a45e52a31d14ed9db1179c89cda
+# model: claude-haiku-5-5  effort: medium
+# turns: 16
+# cost (USD, harness-reported): 0.018378
+# cost (USD, public API rate for claude-haiku-5-5): n/a
+# usage: {'input_tokens': 22, 'cache_creation_input_tokens': 35080, 'cache_read_input_tokens': 577331, 'output_tokens': 16435, 'output_tokens_details': {'thinking_tokens': 11989}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 35080}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 569, 'cache_read_input_tokens': 63906, 'cache_creation_input_tokens': 1982, 'cache_creation': {'ephemeral_5m_input_tokens': 1982, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 3
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "pandas/core/internals/blocks.py",
+    "line": 2644,
+    "category": "logic",
+    "severity": "high",
+    "summary": "Guard the convert step in ObjectBlock._replace_coerce against a single returned Block.",
+    "detail": "With regex=True and convert=True, the regex branch of Block._replace_coerce returns a single Block from ObjectBlock._replace_single, but ObjectBlock._replace_coerce then iterates over it as if it were a list, which raises TypeError because Block defines no __iter__ or __getitem__. This is reached by any list-form regex replace on object data, e.g. pd.Series(['a','b']).replace(['a'], ['c'], regex=True), where replace_list uses i == src_len so convert is True. Fix by wrapping the result in a list before converting, or by only iterating when the result is a list.",
+    "line_end": 2645,
+    "suggested_fix": "```diff\n-            block = super(ObjectBlock, self)._replace_coerce(\n-                to_replace=to_replace, value=value, inplace=inplace,\n-                regex=regex, convert=convert, mgr=mgr, mask=mask)\n-            if convert:\n-                block = [b.convert(by_item=True, numeric=False, copy=True)\n-                         for b in block]\n-            return block\n+            blocks = super(ObjectBlock, self)._replace_coerce(\n+                to_replace=to_replace, value=value, inplace=inplace,\n+                regex=regex, convert=convert, mgr=mgr, mask=mask)\n+            if not isinstance(blocks, list):\n+                blocks = [blocks]\n+            if convert:\n+                blocks = [b.convert(by_item=True, numeric=False, copy=True)\n+                          for b in blocks]\n+            return blocks\n```"
+  },
+  {
+    "file": "pandas/core/internals/blocks.py",
+    "line": 1730,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Route regex matching for non-object blocks through a real implementation, not the no-op.",
+    "detail": "For non-object blocks such as CategoricalBlock, replace_list now computes the mask from as_array() strings, and with regex=True the regex branch calls Block._replace_single, which at blocks.py:818-820 is a no-op that returns self. This silently skips exact-match replacements that the pre-change code performed via coerce_to_target_dtype and putmask, e.g. a categorical column with replace(['x'], ['Z'], regex=True). Fix by using the exact-match putmask path for non-object blocks whenever regex does not apply, or by raising instead of silently returning self.",
+    "line_end": 1731,
+    "suggested_fix": "```diff\n-        if mask.any():\n-            if not regex:\n+        if mask.any():\n+            if not regex or not isinstance(self, ObjectBlock):\n                 self = self.coerce_to_target_dtype(value)\n                 return self.putmask(mask, value, inplace=inplace)\n-            else:\n-                return self._replace_single(...)\n+            return self._replace_single(...)\n```"
+  },
+  {
+    "file": "pandas/core/internals/managers.py",
+    "line": 1918,
+    "category": "error",
+    "severity": "low",
+    "summary": "Pass otypes to np.vectorize in _compare_or_regex_match so empty object arrays work.",
+    "detail": "np.vectorize without otypes raises ValueError on size-0 input, and comp() now calls _compare_or_regex_match on the full as_array() values with regex=True. A zero-row object DataFrame or Series, such as pd.Series([], dtype=object).replace(['a'], ['b'], regex=True), therefore fails where the pre-change ObjectBlock path, which passed otypes, succeeded. Fix by giving np.vectorize an explicit otypes=[bool].",
+    "line_end": 1919,
+    "suggested_fix": "```diff\n-        op = np.vectorize(lambda x: bool(re.match(b, x)) if isinstance(x, str)\n-                          else False)\n+        op = np.vectorize(lambda x: bool(re.match(b, x)) if isinstance(x, str)\n+                          else False, otypes=[bool])\n```"
+  }
+]

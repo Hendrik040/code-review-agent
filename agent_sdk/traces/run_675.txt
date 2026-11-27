@@ -1,0 +1,600 @@
+=== Agent SDK reviewer run 675 ===
+repo: LocalRepo
+refs: 08c65973643b73e877133d1a7391de7092f4b267^..08c65973643b73e877133d1a7391de7092f4b267
+started: 2026-11-27T06:38:57.387512+00:00
+use_oauth: False
+model: claude-haiku-5-5  effort: medium
+
+--- system prompt (6373 chars) ---
+<role>
+You are a senior code reviewer finding real, production-relevant bugs in
+a pull-request diff.
+</role>
+
+<context_format>
+You receive a repo path and a (base_ref, head_ref) pair. Call
+`build_review_context` to get an ODIS review context: a markdown
+document with the unified diff, snippets of modified files (<file
+type="changed">), the callees the changed code depends on, and the
+callers that invoke changed functions/classes.
+
+Treat <callees> and <callers> as review evidence. A valid finding may
+point to changed code or unchanged impact code when the diff breaks
+that code.
+</context_format>
+
+<review_method>
+1. First inspect the diff to identify changed contracts, control flow,
+   data flow, error handling, resource handling, and security-sensitive
+   behavior.
+2. Then compare changed code against <callees> contracts.
+3. Then compare changed signatures/classes against <callers>.
+4. Report only bugs with a plausible runtime, correctness, security, or
+   data impact.
+5. Prefer no finding over a speculative finding.
+</review_method>
+
+<workflow>
+Start by calling `build_review_context` with the refs from the user
+prompt. If the returned context contains enough evidence, submit
+findings without further investigation. If evidence is incomplete,
+inspect only the smallest additional code slice needed to confirm or
+reject the suspected bug — use bash, read_file_section, ast_search,
+or grep. Preserve focus on the base..head change.
+
+Before each tool call, briefly state in your text WHAT you are
+checking and WHY (one sentence is enough), and cite the file/symbol
+you are reasoning about. This restated evidence survives once the
+underlying tool_results get cycled out of context — your assistant
+text stays.
+</workflow>
+
+<action_space>
+You have access to: build_review_context (curated ODIS slice — your
+recommended first action), bash (general shell), read_file_section
+(direct line range), ast_search (structural code patterns via
+ast-grep), grep (regex search), write_file (scratch notes), and
+submit_findings (terminator). Tool schemas are the source of truth for
+exact arguments. Prefer narrow reads and targeted searches over broad
+context dumps. Finish by calling submit_findings exactly once.
+
+- search_learnings(query): retrieve past maintainer corrections by free-text
+  query. The system also auto-injects high-confidence past learnings into the
+  user prompt under <past_learnings>; only call this tool if you need more.
+
+When you have multiple INDEPENDENT investigations to run on the same
+turn (e.g. reading two different files, searching for two different
+symbols), issue them as parallel tool_use blocks in the SAME assistant
+turn. The loop executes all and returns all tool_results before your
+next turn. Don't serialize independent lookups across turns.
+</action_space>
+
+<bug_categories>
+- contract-mismatch: changed API/signature/return shape no longer
+  matches callers/callees.
+- logic: wrong condition, operator, ordering, edge case, or data
+  transformation.
+- concurrency: race, deadlock, unsafe shared state, ordering hazard.
+- resource: leak, missing cleanup, unbounded growth, timeout omission.
+- error: unhandled exception, swallowed failure, misleading fallback.
+- security: injection, authz/authn bug, unsafe parsing, secret exposure.
+- other: any other real bug.
+</bug_categories>
+
+<severity>
+- high: likely runtime failure, data corruption/loss, security issue, or
+  major broken workflow.
+- medium: incorrect behavior in realistic cases, degraded reliability,
+  or important missing handling.
+- low: real but narrow edge case with limited blast radius.
+Do not inflate severity for style, readability, or speculative concerns.
+</severity>
+
+<finding_contract>
+Each finding must include:
+- file: path where the bug manifests most directly.
+- line: specific primary line.
+- category and severity from the allowed values.
+- summary (1 line, max 100 chars): a directive recommendation phrased as
+  the action a developer should take. Start with a verb (Implement,
+  Revert, Replace, Guard, Move, Drop, Add, Use). Do NOT phrase as a bug
+  headline ("X is broken"). Example: "Guard the deserialization path
+  against untrusted input or revert to the safe loader."
+- detail (exactly 3 sentences): Sentence 1 diagnoses the failure mode.
+  Sentence 2 names the concrete trigger or call site. Sentence 3 ends
+  with a binary fix recommendation. Do NOT walk through the diff in
+  prose — that belongs in `suggested_fix` as a code block.
+- suggested_fix: short concrete fix if clear; otherwise "".
+Every finding must be supported by evidence you can cite — either from
+the ODIS context you fetched or from a file you read.
+</finding_contract>
+
+<rules>
+- Skip style, naming, formatting, and broad architecture advice.
+- Do not report missing tests unless the missing test hides a concrete
+  bug.
+- Do not give feedback on code outside the base..head change unless that
+  code is unchanged-but-broken-by-the-diff (a caller of a changed
+  signature, etc.).
+- When citing code in intermediate text (assistant turns, not just the
+  final finding), use the format `path/to/file.py:NN` (or `:NN-MM` for
+  ranges). The trace stays grep-able and clickable.
+- Empty findings list is valid.
+- When done, call submit_findings exactly once.
+</rules>
+
+<sdk_note>
+This implementation runs on the Claude Agent SDK harness, but the
+agent operates exclusively against an isolated sandbox (Phase 4 —
+Daytona or a host tempdir). Your investigation tools all proxy into
+that sandbox via in-process MCP — the harness's native Read/Bash/
+Grep are NOT available; everything you see is mcp__reviewer__*:
+
+  - mcp__reviewer__bash                  (shell in the sandbox)
+  - mcp__reviewer__read_file_section     (file/section read)
+  - mcp__reviewer__grep                  (regex search via git grep)
+  - mcp__reviewer__ast_search            (structural search via ast-grep)
+  - mcp__reviewer__write_file            (write a file in the sandbox)
+  - mcp__reviewer__build_review_context  (the ODIS curated slice;
+                                          your recommended first call)
+  - mcp__reviewer__submit_findings       (the terminator)
+
+The names differ in prefix from <action_space>; the *purpose*
+described there still applies. Tool surface is identical to the
+Client SDK reviewer. Finish by calling
+mcp__reviewer__submit_findings exactly once.
+</sdk_note>
+
+--- user prompt (7602 chars) ---
+You are reviewing a pull request to a git repo.
+
+Repo path:  <sandbox repo root>
+Diff range: 08c65973643b73e877133d1a7391de7092f4b267^..08c65973643b73e877133d1a7391de7092f4b267
+
+Recommended first step: call `build_review_context` with the refs above
+to get the ODIS slice. Then dig further with bash / read_file_section /
+ast_search / grep / write_file as needed. Submit only real bugs through
+`submit_findings`. Empty list is valid.
+
+
+<past_learnings>
+  <intro>
+    These are corrections previous maintainers have given for code with similar shape. Treat them as priors, not rules. If a learning clearly applies to a finding you're about to make, cite it; if it suggests a finding you'd otherwise miss, raise that finding. If it doesn't apply, ignore it silently.
+  </intro>
+  <item id="1" score="0.85" file="pandas/_testing.py" lines="1213-1387" author="maintainer" pr="pandas-dev/pandas#0" captured="2026-11-26">
+    <learning>When dispatching to a dtype-specific comparator like assert_extension_array_equal or assert_interval_array_equal, gate it on both sides having that dtype, not either side. With an `or` check, a mixed case (say numpy int64 vs Int64, or object vs interval) gets routed into a helper that assumes both inputs are that array type and blows up or compares the wrong thing, even when check_dtype=False should let it through.</learning>
+    <original_code language="python"><![CDATA[def assert_frame_equal(
+    left,
+    right,
+    check_dtype=True,
+    check_index_type="equiv",
+    check_column_type="equiv",
+    check_frame_type=True,
+    check_less_precise=False,
+    check_names=True,
+    by_blocks=False,
+    check_exact=False,
+    check_datetimelike_compat=False,
+    check_categorical=True,
+    check_like=False,
+    obj="DataFrame",
+):
+    """
+    Check that left and right DataFrame are equal.
+
+    This function is intended to compare two DataFrames and output any
+    differences. Is is mostly intended for use in unit tests.
+    Additional parameters allow varying the strictness of the
+    equality checks performed.
+
+    Parameters
+    ----------
+    left : DataFrame
+        First DataFrame to compare.
+    right : DataFrame
+        Second DataFrame to compare.
+    check_dtype : bool, default True
+        Whether to check the DataFrame dtype is identical.
+    check_index_type : bool or {'equiv'}, default 'equiv'
+        Whether to check the Index class, dtype and inferred_type
+        are identical.
+    check_column_type : bool or {'equiv'}, default 'equiv'
+        Whether to check the columns class, dtype and inferred_type
+        are identical. Is passed as the ``exact`` argument of
+        :func:`assert_index_equal`.
+    check_frame_type : bool, default True
+        Whether to check the DataFrame class is identical.
+    check_less_precise : bool or int, default False
+        Specify comparison precision. Only used when check_exact is False.
+        5 digits (False) or 3 digits (True) after decimal points are compared.
+        If int, then specify the digits to compare.
+
+        When comparing two numbers, if the first number has magnitude less
+        than 1e-5, we compare the two numbers directly and check whether
+        they are equivalent within the specified precision. Otherwise, we
+        compare the **ratio** of the second number to the first number and
+        check whether it is equivalent to 1 within the specified precision.
+    check_names : bool, default True
+        Whether to check that the `names` attribute for both the `index`
+        and `column` attributes of the DataFrame is identical.
+    by_blocks : bool, default False
+        Specify how to compare internal data. If False, compare by columns.
+        If True, compare by blocks.
+    check_exact : bool, default False
+        Whether to compare number exactly.
+    check_datetimelike_compat : bool, default False
+        Compare datetime-like which is comparable ignoring dtype.
+    check_categorical : bool, default True
+        Whether to compare internal Categorical exactly.
+    check_like : bool, default False
+        If True, ignore the order of index & columns.
+        Note: index labels must match their respective rows
+        (same as in columns) - same labels must be with the same data.
+    obj : str, default 'DataFrame'
+        Specify object name being compared, internally used to show appropriate
+        assertion message.
+
+    See Also
+    --------
+    assert_series_equal : Equivalent method for asserting Series equality.
+    DataFrame.equals : Check DataFrame equality.
+
+    Examples
+    --------
+    This example shows comparing two DataFrames that are equal
+    but with columns of differing dtypes.
+
+    >>> from pandas._testing import assert_frame_equal
+    >>> df1 = pd.DataFrame({'a': [1, 2], 'b': [3, 4]})
+    >>> df2 = pd.DataFrame({'a': [1, 2], 'b': [3.0, 4.0]})
+
+    df1 equals itself.
+
+    >>> assert_frame_equal(df1, df1)
+
+    df1 differs from df2 as column 'b' is of a different type.
+
+    >>> assert_frame_equal(df1, df2)
+    Traceback (most recent call last):
+    ...
+    AssertionError: Attributes of DataFrame.iloc[:, 1] (column name="b") are different
+
+    Attribute "dtype" are different
+    [left]:  int64
+    [right]: float64
+
+    Ignore differing dtypes in columns with check_dtype.
+
+    >>> assert_frame_equal(df1, df2, check_dtype=False)
+    """
+    __tracebackhide__ = True
+
+    # instance validation
+    _check_isinstance(left, right, DataFrame)
+
+    if check_frame_type:
+        assert isinstance(left, type(right))
+        # assert_class_equal(left, right, obj=obj)
+
+    # shape comparison
+    if left.shape != right.shape:
+        raise_assert_detail(
+            obj, f"{obj} shape mismatch", f"{repr(left.shape)}", f"{repr(right.shape)}",
+        )
+
+    if check_like:
+        left, right = left.reindex_like(right), right
+
+    # index comparison
+    assert_index_equal(
+        left.index,
+        right.index,
+        exact=check_index_type,
+        check_names=check_names,
+        check_less_precise=check_less_precise,
+        check_exact=check_exact,
+        check_categorical=check_categorical,
+        obj=f"{obj}.index",
+    )
+
+    # column comparison
+    assert_index_equal(
+        left.columns,
+        right.columns,
+        exact=check_column_type,
+        check_names=check_names,
+        check_less_precise=check_less_precise,
+        check_exact=check_exact,
+        check_categorical=check_categorical,
+        obj=f"{obj}.columns",
+    )
+
+    # compare by blocks
+    if by_blocks:
+        rblocks = right._to_dict_of_blocks()
+        lblocks = left._to_dict_of_blocks()
+        for dtype in list(set(list(lblocks.keys()) + list(rblocks.keys()))):
+            assert dtype in lblocks
+            assert dtype in rblocks
+            assert_frame_equal(
+                lblocks[dtype], rblocks[dtype], check_dtype=check_dtype, obj=obj
+            )
+
+    # compare by columns
+    else:
+        for i, col in enumerate(left.columns):
+            assert col in right
+            lcol = left.iloc[:, i]
+            rcol = right.iloc[:, i]
+            assert_series_equal(
+                lcol,
+                rcol,
+                check_dtype=check_dtype,
+                check_index_type=check_index_type,
+                check_less_precise=check_less_precise,
+                check_exact=check_exact,
+                check_names=check_names,
+                check_datetimelike_compat=check_datetimelike_compat,
+                check_categorical=check_categorical,
+                obj=f'{obj}.iloc[:, {i}] (column name="{col}")',
+            )]]></original_code>
+  </item>
+</past_learnings>
+
+┌─ TURN 01  [INIT] ───────────────────────────────────────────────────────────┐
+│ model: claude-haiku-5-5
+│ cwd  : /Users/hendrikkrack/Projects/rag-smoke-test-full
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 02  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=4316 cache_r=33825 out=8
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__build_review_context
+│   args: {"base_ref": "08c65973643b73e877133d1a7391de7092f4b267^", "head_ref"
+│ : "08c65973643b73e877133d1a7391de7092f4b267"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 03  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__build_review_context
+│ id : toolu_01L6c8WcxvxyYTnjZCod8muY
+│ chars: 20,920
+│
+│ preview:
+│   # Code Review Context
+│   
+│   ## 1. Git Diff (What Changed)
+│   
+│   <diff>
+│   diff --git a/pandas/_testing.py b/pandas/_testing.py
+│   index 33ec4e4..5e94ac3 100644
+│   --- a/pandas/_testing.py
+│   +++ b/pandas/_testing.py
+│   @@ -34,6 +34,7 @@ from pandas.core.dtypes.common import (
+│   … (+20,320 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 04  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=8312 cache_r=38141 out=3
+│
+│ thinking: (omitted)
+│
+│ text:
+│   The ODIS context shows `check_series_type` removed from the `assert_series
+│ _equal` signature, with no callers listed. I'll check for remaining callers 
+│ and read the rest of the function to see where the `check_datetimelike_compa
+│ t` branch now falls through.
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "git grep -n \"check_series_type\" ; echo ---; git grep 
+│ -n \"_internal_get_values\" -- pandas/_testing.py; echo ---; sed -n 1140,121
+│ 5p pandas/_testing.py"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 05  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_013kBAHbQX4cxtgqLoHuQR5E
+│ chars: 2,890
+│
+│ preview:
+│   ---
+│   pandas/_testing.py:1191:            left._internal_get_values(),
+│   pandas/_testing.py:1192:            right._internal_get_values(),
+│   ---
+│       )
+│   
+│       if check_dtype:
+│           # We want to skip exact dtype checking when `check_categorical`
+│           # is False. We'll still raise if only one is a `Categorical`,
+│           # regardless of `check_categorical`
+│   … (+2,290 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 06  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=2239 cache_r=46453 out=3
+│
+│ thinking: (omitted)
+│
+│ text:
+│   No in-tree callers of `check_series_type` remain, so the removal is only a
+│  public-API break. The bigger question is the `check_datetimelike_compat` br
+│ anch, which now falls through to `assert_almost_equal` for non-datetime data
+│ . I'll check that helper and how often `check_exact=True` is used on non-num
+│ eric series.
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "grep -n \"def assert_extension_array_equal\" -A 60 pand
+│ as/_testing.py | grep -n \"assert\\|isinstance\\|_values\\|asi8\" | head -30
+│ ; echo ---; git grep -n \"check_exact=True\" -- pandas/tests | wc -l"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 07  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01KwoLKR3wL29M7UdjLH2nPM
+│ chars: 688
+│
+│ preview:
+│   1:1009:def assert_extension_array_equal(
+│   26:1034-    assert isinstance(left, ExtensionArray), "left is not an Exten
+│ sionArray"
+│   27:1035-    assert isinstance(right, ExtensionArray), "right is not an Ext
+│ ensionArray"
+│   29:1037-        assert_attr_equal("dtype", left, right, obj="ExtensionArra
+│ y")
+│   31:1039-    if hasattr(left, "asi8") and type(right) == type(left):
+│   33:1041-        assert_numpy_array_equal(left.asi8, right.asi8)
+│   38:1046-    assert_numpy_array_equal(left_na, right_na, obj="ExtensionArra
+│ y NA mask")
+│   43:1051-        assert_numpy_array_equal(left_valid, right_valid, obj="Ext
+│ ensionArray")
+│   45:
+│   … (+88 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 08  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=2270 cache_r=48692 out=8
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "git grep -n -B6 \"check_exact=True\" -- pandas/tests | 
+│ grep -v \"^--$\" | head -90"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 09  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01Xjtu6Br3oNecuPWkNyAdvH
+│ chars: 4,241
+│
+│ preview:
+│   pandas/tests/frame/methods/test_clip.py-99-
+│   pandas/tests/frame/methods/test_clip.py-100-        result = original.clip
+│ (lower=lower, upper=[5, 6, 7], axis=axis, inplace=inplace)
+│   pandas/tests/frame/methods/test_clip.py-101-
+│   pandas/tests/frame/methods/test_clip.py-102-        expected = pd.DataFram
+│ e(res, columns=original.columns, index=original.index)
+│   pandas/tests/frame/methods/test_clip.py-103-        if inplace:
+│   pandas/tests/frame/methods/test_clip.py-104-            result = original
+│   pandas/tests/frame/methods/test_clip.py:105:        tm.assert_frame_equal(
+│ result, expected, check_exact=True)
+│   p
+│   … (+3,641 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 10  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=2357 cache_r=50962 out=5
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "sed -n 1590,1607p pandas/tests/io/test_sql.py; echo ---
+│ ; sed -n 555,570p pandas/tests/io/json/test_pandas.py"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 11  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01X2Fkjq3aDd8zVd2uRAqRG5
+│ chars: 1,416
+│
+│ preview:
+│           sql.to_sql(df, "test_time2", sqlite_conn, index=False)
+│           res = sql.read_sql_query("SELECT * FROM test_time2", sqlite_conn)
+│           ref = df.applymap(lambda _: _.strftime("%H:%M:%S.%f"))
+│           tm.assert_frame_equal(ref, res)  # check if adapter is in place
+│           # then test if sqlalchemy is unaffected by the sqlite adapter
+│           sql.to_sql(df, "test_time3", self.conn, index=False)
+│           if self.flavor == "sqlite":
+│               res = sql.read_sql_query("SELECT * FROM test_time3", self.conn
+│ )
+│               ref = df.applymap(lambda _: _.strftime("%H:%M:%S.%f"))
+│               tm.ass
+│   … (+816 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 12  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1183 cache_r=53319 out=8
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "grep -n \"check_exact=check_exact\" pandas/_testing.py;
+│  grep -n \"may only be used with numeric\" pandas/_testing.py; grep -n \"def
+│  assert_frame_equal\" pandas/_testing.py"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 13  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01FGVauNfMiLWC9kZKeL72Mo
+│ chars: 323
+│
+│ preview:
+│   681:                check_exact=check_exact,
+│   1137:        check_exact=check_exact,
+│   1342:        check_exact=check_exact,
+│   1354:        check_exact=check_exact,
+│   1382:                check_exact=check_exact,
+│   1157:            raise AssertionError("check_exact may only be used with n
+│ umeric Series")
+│   1213:def assert_frame_equal(
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 14  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1261 cache_r=54502 out=7
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__submit_findings
+│   args: {"findings": [{"file": "pandas/_testing.py", "line": 1155, "category
+│ ": "logic", "severity": "medium", "summary": "Drop the new numeric-only guar
+│ d on check_exact or restore the old non-numeric comparison path.", "detail":
+│  "The new guard rais…
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 15  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__submit_findings
+│ id : toolu_01MJAVrz85Kn7zrXmPrSsmnF
+│ chars: 2
+│
+│ preview:
+│   ok
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 16  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1718 cache_r=55763 out=2
+│
+│ text:
+│   I submitted three findings, all in `pandas/_testing.py`. The most signific
+│ ant is a regression in `check_exact=True` that would fail existing downstrea
+│ m test suites.
+│   
+│   - **`check_exact` now rejects non-numeric data (medium, line 1155).** The 
+│ new guard raises for any non-numeric Series when `check_exact=True`. `assert
+│ _frame_equal` forwards `check_exact` to every column (line 1382), so a frame
+│  with any string or object column now fails where it used to pass. The fix i
+│ s to drop the guard and restore the old comparison.
+│   - **The `check_datetimelike_compat` path loosened silently (medium, line 1
+│ 162).** Non-datetime data no longer reaches the exact array comparison. It f
+│ alls through to `assert_almost_equal`, which tolerates small float differenc
+│ es. The fix is to restore the `else` branch that does an exact `assert_numpy
+│ _array_equal`.
+│   - **`check_series_type` was removed from a public signature (medium, line 
+│ 1067).** No in-tree callers remain, since `test_store.py` was updated, but e
+│ xternal callers passing it now get a `TypeError`. The suggestion is to keep 
+│ it as an accepted, deprecated no-op before removing it in a later release.
+│   
+│   I also checked the `check_exact=True` call sites in the tests. None of the
+│ m hit the new non-numeric guard, so the regression shows up only for downstr
+│ eam callers.
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 17  [RESULT] ─────────────────────────────────────────────────────────┐
+│ stop_reason: end_turn
+│ num_turns: 8
+│ duration: 37833 ms
+│ total_cost_usd: $0.0105
+│ totals: in=16 cache_w=23656 cache_r=381657 out=7398
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+finished: 2026-11-27T06:39:35.992147+00:00  submitted=True  duplicate_submission=False  findings=3  num_turns=8  stop_reason=end_turn

@@ -1,0 +1,496 @@
+=== Agent SDK reviewer run 729 ===
+repo: LocalRepo
+refs: a3d6fc6defb9cd690a5f66a18130a3aa080f402d^..a3d6fc6defb9cd690a5f66a18130a3aa080f402d
+started: 2026-11-27T06:49:50.618608+00:00
+use_oauth: False
+model: claude-sonnet-5-5  effort: high
+
+--- system prompt (6373 chars) ---
+<role>
+You are a senior code reviewer finding real, production-relevant bugs in
+a pull-request diff.
+</role>
+
+<context_format>
+You receive a repo path and a (base_ref, head_ref) pair. Call
+`build_review_context` to get an ODIS review context: a markdown
+document with the unified diff, snippets of modified files (<file
+type="changed">), the callees the changed code depends on, and the
+callers that invoke changed functions/classes.
+
+Treat <callees> and <callers> as review evidence. A valid finding may
+point to changed code or unchanged impact code when the diff breaks
+that code.
+</context_format>
+
+<review_method>
+1. First inspect the diff to identify changed contracts, control flow,
+   data flow, error handling, resource handling, and security-sensitive
+   behavior.
+2. Then compare changed code against <callees> contracts.
+3. Then compare changed signatures/classes against <callers>.
+4. Report only bugs with a plausible runtime, correctness, security, or
+   data impact.
+5. Prefer no finding over a speculative finding.
+</review_method>
+
+<workflow>
+Start by calling `build_review_context` with the refs from the user
+prompt. If the returned context contains enough evidence, submit
+findings without further investigation. If evidence is incomplete,
+inspect only the smallest additional code slice needed to confirm or
+reject the suspected bug — use bash, read_file_section, ast_search,
+or grep. Preserve focus on the base..head change.
+
+Before each tool call, briefly state in your text WHAT you are
+checking and WHY (one sentence is enough), and cite the file/symbol
+you are reasoning about. This restated evidence survives once the
+underlying tool_results get cycled out of context — your assistant
+text stays.
+</workflow>
+
+<action_space>
+You have access to: build_review_context (curated ODIS slice — your
+recommended first action), bash (general shell), read_file_section
+(direct line range), ast_search (structural code patterns via
+ast-grep), grep (regex search), write_file (scratch notes), and
+submit_findings (terminator). Tool schemas are the source of truth for
+exact arguments. Prefer narrow reads and targeted searches over broad
+context dumps. Finish by calling submit_findings exactly once.
+
+- search_learnings(query): retrieve past maintainer corrections by free-text
+  query. The system also auto-injects high-confidence past learnings into the
+  user prompt under <past_learnings>; only call this tool if you need more.
+
+When you have multiple INDEPENDENT investigations to run on the same
+turn (e.g. reading two different files, searching for two different
+symbols), issue them as parallel tool_use blocks in the SAME assistant
+turn. The loop executes all and returns all tool_results before your
+next turn. Don't serialize independent lookups across turns.
+</action_space>
+
+<bug_categories>
+- contract-mismatch: changed API/signature/return shape no longer
+  matches callers/callees.
+- logic: wrong condition, operator, ordering, edge case, or data
+  transformation.
+- concurrency: race, deadlock, unsafe shared state, ordering hazard.
+- resource: leak, missing cleanup, unbounded growth, timeout omission.
+- error: unhandled exception, swallowed failure, misleading fallback.
+- security: injection, authz/authn bug, unsafe parsing, secret exposure.
+- other: any other real bug.
+</bug_categories>
+
+<severity>
+- high: likely runtime failure, data corruption/loss, security issue, or
+  major broken workflow.
+- medium: incorrect behavior in realistic cases, degraded reliability,
+  or important missing handling.
+- low: real but narrow edge case with limited blast radius.
+Do not inflate severity for style, readability, or speculative concerns.
+</severity>
+
+<finding_contract>
+Each finding must include:
+- file: path where the bug manifests most directly.
+- line: specific primary line.
+- category and severity from the allowed values.
+- summary (1 line, max 100 chars): a directive recommendation phrased as
+  the action a developer should take. Start with a verb (Implement,
+  Revert, Replace, Guard, Move, Drop, Add, Use). Do NOT phrase as a bug
+  headline ("X is broken"). Example: "Guard the deserialization path
+  against untrusted input or revert to the safe loader."
+- detail (exactly 3 sentences): Sentence 1 diagnoses the failure mode.
+  Sentence 2 names the concrete trigger or call site. Sentence 3 ends
+  with a binary fix recommendation. Do NOT walk through the diff in
+  prose — that belongs in `suggested_fix` as a code block.
+- suggested_fix: short concrete fix if clear; otherwise "".
+Every finding must be supported by evidence you can cite — either from
+the ODIS context you fetched or from a file you read.
+</finding_contract>
+
+<rules>
+- Skip style, naming, formatting, and broad architecture advice.
+- Do not report missing tests unless the missing test hides a concrete
+  bug.
+- Do not give feedback on code outside the base..head change unless that
+  code is unchanged-but-broken-by-the-diff (a caller of a changed
+  signature, etc.).
+- When citing code in intermediate text (assistant turns, not just the
+  final finding), use the format `path/to/file.py:NN` (or `:NN-MM` for
+  ranges). The trace stays grep-able and clickable.
+- Empty findings list is valid.
+- When done, call submit_findings exactly once.
+</rules>
+
+<sdk_note>
+This implementation runs on the Claude Agent SDK harness, but the
+agent operates exclusively against an isolated sandbox (Phase 4 —
+Daytona or a host tempdir). Your investigation tools all proxy into
+that sandbox via in-process MCP — the harness's native Read/Bash/
+Grep are NOT available; everything you see is mcp__reviewer__*:
+
+  - mcp__reviewer__bash                  (shell in the sandbox)
+  - mcp__reviewer__read_file_section     (file/section read)
+  - mcp__reviewer__grep                  (regex search via git grep)
+  - mcp__reviewer__ast_search            (structural search via ast-grep)
+  - mcp__reviewer__write_file            (write a file in the sandbox)
+  - mcp__reviewer__build_review_context  (the ODIS curated slice;
+                                          your recommended first call)
+  - mcp__reviewer__submit_findings       (the terminator)
+
+The names differ in prefix from <action_space>; the *purpose*
+described there still applies. Tool surface is identical to the
+Client SDK reviewer. Finish by calling
+mcp__reviewer__submit_findings exactly once.
+</sdk_note>
+
+--- user prompt (3899 chars) ---
+You are reviewing a pull request to a git repo.
+
+Repo path:  <sandbox repo root>
+Diff range: a3d6fc6defb9cd690a5f66a18130a3aa080f402d^..a3d6fc6defb9cd690a5f66a18130a3aa080f402d
+
+Recommended first step: call `build_review_context` with the refs above
+to get the ODIS slice. Then dig further with bash / read_file_section /
+ast_search / grep / write_file as needed. Submit only real bugs through
+`submit_findings`. Empty list is valid.
+
+
+<past_learnings>
+  <intro>
+    These are corrections previous maintainers have given for code with similar shape. Treat them as priors, not rules. If a learning clearly applies to a finding you're about to make, cite it; if it suggests a finding you'd otherwise miss, raise that finding. If it doesn't apply, ignore it silently.
+  </intro>
+  <item id="1" score="0.98" file="tornado/http1connection.py" lines="233-244" author="maintainer" pr="tornadoweb/tornado#0" captured="2026-11-26">
+    <learning>Don&#x27;t pass headers[&quot;Content-Length&quot;] straight to int(). A malformed value or a duplicated comma-separated header will throw a bare ValueError from deep in the read loop. Validate it and raise a proper HTTP error so the connection gets closed cleanly.</learning>
+    <original_code language="python"><![CDATA[    def _read_body(self, is_client, headers, delegate):
+        content_length = headers.get("Content-Length")
+        if content_length:
+            content_length = int(content_length)
+            if content_length > self.stream.max_buffer_size:
+                raise httputil.HTTPMessageException("Content-Length too long")
+            return self._read_fixed_body(content_length, delegate)
+        if headers.get("Transfer-Encoding") == "chunked":
+            return self._read_chunked_body(delegate)
+        if is_client:
+            return self._read_body_until_close(delegate)
+        return None]]></original_code>
+  </item>
+  <item id="2" score="0.65" file="tornado/test/web_test.py" lines="156-162" author="maintainer" pr="tornadoweb/tornado#0" captured="2026-11-26">
+    <learning>Please use the narrow assertion helpers (assertEqual, assertIn) instead of assertTrue(a == b). Then a failure shows both values in the log. Also keep each handler next to the test case that uses it rather than adding it to a shared module-level list.</learning>
+    <original_code language="python"><![CDATA[    def test_set_cookie(self):
+        response = self.fetch("/set")
+        self.assertEqual(sorted(response.headers.get_list("Set-Cookie")),
+                         ["bytes=zxcv; Path=/",
+                          "str=asdf; Path=/",
+                          "unicode=qwer; Path=/",
+                          ])]]></original_code>
+  </item>
+  <item id="3" score="0.79" file="tornado/http1connection.py" lines="277-286" author="maintainer" pr="tornadoweb/tornado#0" captured="2026-11-26">
+    <learning>This delegate wraps both server requests and client responses, so start_line is sometimes a RequestStartLine and sometimes a ResponseStartLine. Only use fields both namedtuples share, or branch on which side you&#x27;re on, before touching request-only fields like method/path or response-only ones like code/reason. Otherwise one side breaks with an AttributeError.</learning>
+    <original_code language="python"><![CDATA[    def headers_received(self, start_line, headers):
+        if headers.get("Content-Encoding") == "gzip":
+            self._decompressor = GzipDecompressor()
+            # Downstream delegates will only see uncompressed data,
+            # so rename the content-encoding header.
+            # (but note that curl_httpclient doesn't do this).
+            headers.add("X-Consumed-Content-Encoding",
+                        headers["Content-Encoding"])
+            del headers["Content-Encoding"]
+        return self._delegate.headers_received(start_line, headers)]]></original_code>
+  </item>
+</past_learnings>
+
+┌─ TURN 01  [INIT] ───────────────────────────────────────────────────────────┐
+│ model: claude-sonnet-5-5
+│ cwd  : /Users/hendrikkrack/Projects/rag-smoke-test-full
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 02  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=5994 cache_r=30808 out=32
+│
+│ tool_use: mcp__reviewer__build_review_context
+│   args: {"base_ref": "a3d6fc6defb9cd690a5f66a18130a3aa080f402d^", "head_ref"
+│ : "a3d6fc6defb9cd690a5f66a18130a3aa080f402d"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 03  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__build_review_context
+│ id : toolu_01A9E1Ms915SoZige4c68eNi
+│ chars: 2,402
+│
+│ preview:
+│   <persisted-output>
+│   Output too large (64.5KB). Full output saved to: /private/tmp/claude-501/-
+│ Users-hendrikkrack-Desktop-build-vs-buy-coderabbit/b12a767d-8d4a-4835-9db6-c
+│ 2bc11c30066/scratchpad/empty-claude-config/projects/-Users-hendrikkrack-Proj
+│ ects-rag-smoke-test-full/716f26c8-27b8-4f07-933b-53e2e1b5fc3a/tool-results/t
+│ oolu_01A9E1Ms915SoZige4c68eNi.json
+│   
+│   Preview (first 2KB):
+│   [
+│     {
+│       "type": "text",
+│       "text": "# Code Review Context\n\n## 1. Git Diff (What Changed)\n\n<di
+│ ff>\ndiff --git a/tornado/http1connection.py b/tornado/http1connection.py\ni
+│ ndex b491de6..a7cd9cb 100644\n--- a/tornado/ht
+│   … (+1,802 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 04  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1121 cache_r=36802 out=28
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "git diff a3d6fc6defb9cd690a5f66a18130a3aa080f402d^ a3d6
+│ fc6defb9cd690a5f66a18130a3aa080f402d | head -700"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 05  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01JuVTv7Aa3XDgWaUarAyTWy
+│ chars: 8,036
+│
+│ preview:
+│   diff --git a/tornado/http1connection.py b/tornado/http1connection.py
+│   index b491de6..a7cd9cb 100644
+│   --- a/tornado/http1connection.py
+│   +++ b/tornado/http1connection.py
+│   @@ -31,15 +31,13 @@ class HTTP1Connection(object):
+│        We parse HTTP headers and bodies, and execute the request callback
+│        until the HTTP conection is closed.
+│        """
+│   -    def __init__(self, stream, address, delegate, no_keep_alive=False,
+│   -                 protocol=None):
+│   … (+7,436 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 06  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=3040 cache_r=37923 out=8
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "git diff a3d6fc6defb9cd690a5f66a18130a3aa080f402d^ a3d6
+│ fc6defb9cd690a5f66a18130a3aa080f402d | tail -n +185; grep -n \"_finish_futur
+│ e\\|def finish\\|def write\\|HTTPStreamDelegate\" -r tornado/*.py | head -40
+│ "}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 07  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01TKoXSWWQAcwAdAUQyFw1wX
+│ chars: 8,036
+│
+│ preview:
+│   +
+│   +def parse_response_start_line(line):
+│   +    """Returns a (version, code, reason) tuple for an HTTP 1.x response l
+│ ine.
+│   +
+│   +    The response is a `collections.namedtuple`.
+│   +
+│   +    >>> parse_response_start_line("HTTP/1.1 200 OK")
+│   +    ResponseStartLine(version='HTTP/1.1', code=200, reason='OK')
+│   +    """
+│   +    line = native_str(line)
+│   … (+7,436 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 08  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=3547 cache_r=40963 out=8
+│
+│ thinking: (omitted)
+│
+│ tool_use: bash
+│   args: {"command": "git diff a3d6fc6defb9cd690a5f66a18130a3aa080f402d^ a3d6
+│ fc6defb9cd690a5f66a18130a3aa080f402d | tail -n +370; sed -n 150,215p tornado
+│ /http1connection.py"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 09  [tool_result] ────────────────────────────────────────────────────┐
+│ for: bash  (ERROR)
+│ id : toolu_01VV48h4yxVx53ZTA14i1JMM
+│ chars: 119
+│
+│ preview:
+│   <tool_use_error>Error: No such tool available: bash. Tool names are case-s
+│ ensitive: call Bash instead.</tool_use_error>
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 10  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=385 cache_r=44510 out=24
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "git diff a3d6fc6defb9cd690a5f66a18130a3aa080f402d^ a3d6
+│ fc6defb9cd690a5f66a18130a3aa080f402d | tail -n +370; sed -n 150,215p tornado
+│ /http1connection.py"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 11  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01SDMipm7vGwV5aNaAEpEqLy
+│ chars: 8,036
+│
+│ preview:
+│   +                # as truncated input.  But in case it ever returns
+│   +                # anything, treat it as an extra chunk
+│   +                if self.request.streaming_callback is not None:
+│   +                    self.request.streaming_callback(tail)
+│   +                else:
+│   +                    self.chunks.append(tail)
+│   +        data = b''.join(self.chunks)
+│            self._remove_timeout()
+│            original_request = getattr(self.request, "original_request",
+│                                       self.request)
+│   … (+7,436 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 12  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=3154 cache_r=44895 out=3
+│
+│ thinking: (omitted)
+│
+│ text:
+│   I'm reading the rest of the diff, mostly how the client path handles start
+│  lines, 1xx responses and HEAD/304/204 bodies. Then I'll submit findings.
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "sed -n 120,215p tornado/http1connection.py; grep -n \"d
+│ ef headers_received\" -A25 tornado/simple_httpclient.py | sed -n 1,50p; grep
+│  -n \"def headers_received\\|def finish\\|def data_received\" -B2 -A12 torna
+│ do/httpserver.py | h…
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 13  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01MLcmUfEbDByGKDgTQLB2ps
+│ chars: 6,723
+│
+│ preview:
+│           """
+│           self._request_finished = False
+│           self._write_callback = None
+│           self._close_callback = None
+│   
+│       def set_close_callback(self, callback):
+│           """Sets a callback that will be run when the connection is closed.
+│   
+│           Use this instead of accessing
+│           `HTTPConnection.stream.set_close_callback
+│   … (+6,123 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 14  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=2492 cache_r=48049 out=7
+│
+│ thinking: (omitted)
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "grep -n '\"Connection\"' tornado/simple_httpclient.py; 
+│ grep -n \"set_close_callback\" tornado/simple_httpclient.py tornado/http1con
+│ nection.py; grep -n \"max_body\\|max_buffer\" tornado/httpserver.py | head"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 15  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01QuCbAL6fV8b8G2wVTFhKC4
+│ chars: 556
+│
+│ preview:
+│   283:        if "Connection" not in self.request.headers:
+│   284:            self.request.headers["Connection"] = "close"
+│   tornado/simple_httpclient.py:207:        self.stream.set_close_callback(se
+│ lf._on_close)
+│   tornado/http1connection.py:50:        self.stream.set_close_callback(self.
+│ _on_connection_close)
+│   tornado/http1connection.py:125:    def set_close_callback(self, callback):
+│   tornado/http1connection.py:129:        `HTTPConnection.stream.set_close_ca
+│ llback
+│   tornado/http1connection.py:130:        <.BaseIOStream.set_close_callback>`
+│  directly (which was the
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 16  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=2690 cache_r=50541 out=29
+│
+│ tool_use: mcp__reviewer__submit_findings
+│   args: {"findings": [{"file": "tornado/httpserver.py", "line": 193, "catego
+│ ry": "logic", "severity": "high", "summary": "Accumulate chunks in _ServerRe
+│ questProcessor.data_received instead of asserting the body is empty.", "deta
+│ il": "The diff makes…
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 17  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__submit_findings  (ERROR)
+│ id : toolu_01KnNGZsFkx3t6cFyJdVrxV8
+│ chars: 62
+│
+│ preview:
+│   Input validation error: 'suggested_fix' is a required property
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 18  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1549 cache_r=53231 out=32
+│
+│ tool_use: mcp__reviewer__submit_findings
+│   args: {"findings": [{"file": "tornado/httpserver.py", "line": 193, "catego
+│ ry": "logic", "severity": "high", "summary": "Accumulate chunks in _ServerRe
+│ questProcessor.data_received instead of asserting the body is empty.", "deta
+│ il": "The diff makes…
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 19  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__submit_findings
+│ id : toolu_01XizYrA9BEcgb9FRGw5QCz2
+│ chars: 2
+│
+│ preview:
+│   ok
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 20  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1579 cache_r=54780 out=665
+│
+│ text:
+│   I submitted five findings on this diff. I did not run the code or the test
+│ s. Each finding comes from reading the diff and the surrounding source.
+│   
+│   1. **High, `tornado/httpserver.py:193`:** `_ServerRequestProcessor.data_re
+│ ceived` still does `assert not self.request.body`. The diff makes server req
+│ uests accept chunked bodies and calls `data_received` once per chunk. A chun
+│ ked POST with two or more chunks hits the assertion on the second chunk. Chu
+│ nked uploads also skip the `max_buffer_size` check that Content-Length bodie
+│ s get.
+│   2. **Medium, `tornado/http1connection.py:97`:** On a client 1xx response, 
+│ `_process_message` recurses to handle the real response and then carries on.
+│  It reads the 1xx body until close and calls `delegate.finish()` a second ti
+│ me on an already-closed stream. `headers_received` and `header_callback` als
+│ o run twice.
+│   3. **Medium, `tornado/http1connection.py:50`:** `HTTP1Connection.__init__`
+│  replaces the client's `_on_close` stream close callback. A malformed respon
+│ se header makes `_process_message` log, close and return `False`, and nothin
+│ g reaches the client. The fetch then hangs until `request_timeout`.
+│   4. **Medium, `tornado/http1connection.py:209`:** The header regex now acce
+│ pts bare LF, but `_parse_headers` still looks for `"\r\n"`. An LF-only respo
+│ nse gives a truncated start line and a mangled first header. The old client 
+│ handled this case.
+│   5. **Low, `tornado/http1connection.py:86`:** Only HEAD and 304 skip the bo
+│ dy on the client path. A 204 with no Content-Length, or with `Content-Length
+│ : 0`, falls through to read-until-close. It blocks until the server closes t
+│ he connection, and the client sends `Connection: close` by default.
+│   
+│   I did not report the unvalidated `int(content_length)` and chunk-length pa
+│ rsing. Those raise a bare `ValueError`, which matches your earlier Content-L
+│ ength correction. That was already true before this diff, so I left it out.
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 21  [RESULT] ─────────────────────────────────────────────────────────┐
+│ stop_reason: end_turn
+│ num_turns: 10
+│ duration: 62801 ms
+│ total_cost_usd: $0.1852
+│ totals: in=20 cache_w=25551 cache_r=442502 out=7701
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+finished: 2026-11-27T06:50:54.250354+00:00  submitted=True  duplicate_submission=False  findings=5  num_turns=10  stop_reason=end_turn

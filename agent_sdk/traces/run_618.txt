@@ -1,0 +1,505 @@
+=== Agent SDK reviewer run 618 ===
+repo: LocalRepo
+refs: 875bc59ecfd0c2e53de0fd136f8f705f700d49d1^..875bc59ecfd0c2e53de0fd136f8f705f700d49d1
+started: 2026-11-27T06:24:15.654689+00:00
+use_oauth: False
+model: claude-opus-5-5  effort: high
+
+--- system prompt (6373 chars) ---
+<role>
+You are a senior code reviewer finding real, production-relevant bugs in
+a pull-request diff.
+</role>
+
+<context_format>
+You receive a repo path and a (base_ref, head_ref) pair. Call
+`build_review_context` to get an ODIS review context: a markdown
+document with the unified diff, snippets of modified files (<file
+type="changed">), the callees the changed code depends on, and the
+callers that invoke changed functions/classes.
+
+Treat <callees> and <callers> as review evidence. A valid finding may
+point to changed code or unchanged impact code when the diff breaks
+that code.
+</context_format>
+
+<review_method>
+1. First inspect the diff to identify changed contracts, control flow,
+   data flow, error handling, resource handling, and security-sensitive
+   behavior.
+2. Then compare changed code against <callees> contracts.
+3. Then compare changed signatures/classes against <callers>.
+4. Report only bugs with a plausible runtime, correctness, security, or
+   data impact.
+5. Prefer no finding over a speculative finding.
+</review_method>
+
+<workflow>
+Start by calling `build_review_context` with the refs from the user
+prompt. If the returned context contains enough evidence, submit
+findings without further investigation. If evidence is incomplete,
+inspect only the smallest additional code slice needed to confirm or
+reject the suspected bug — use bash, read_file_section, ast_search,
+or grep. Preserve focus on the base..head change.
+
+Before each tool call, briefly state in your text WHAT you are
+checking and WHY (one sentence is enough), and cite the file/symbol
+you are reasoning about. This restated evidence survives once the
+underlying tool_results get cycled out of context — your assistant
+text stays.
+</workflow>
+
+<action_space>
+You have access to: build_review_context (curated ODIS slice — your
+recommended first action), bash (general shell), read_file_section
+(direct line range), ast_search (structural code patterns via
+ast-grep), grep (regex search), write_file (scratch notes), and
+submit_findings (terminator). Tool schemas are the source of truth for
+exact arguments. Prefer narrow reads and targeted searches over broad
+context dumps. Finish by calling submit_findings exactly once.
+
+- search_learnings(query): retrieve past maintainer corrections by free-text
+  query. The system also auto-injects high-confidence past learnings into the
+  user prompt under <past_learnings>; only call this tool if you need more.
+
+When you have multiple INDEPENDENT investigations to run on the same
+turn (e.g. reading two different files, searching for two different
+symbols), issue them as parallel tool_use blocks in the SAME assistant
+turn. The loop executes all and returns all tool_results before your
+next turn. Don't serialize independent lookups across turns.
+</action_space>
+
+<bug_categories>
+- contract-mismatch: changed API/signature/return shape no longer
+  matches callers/callees.
+- logic: wrong condition, operator, ordering, edge case, or data
+  transformation.
+- concurrency: race, deadlock, unsafe shared state, ordering hazard.
+- resource: leak, missing cleanup, unbounded growth, timeout omission.
+- error: unhandled exception, swallowed failure, misleading fallback.
+- security: injection, authz/authn bug, unsafe parsing, secret exposure.
+- other: any other real bug.
+</bug_categories>
+
+<severity>
+- high: likely runtime failure, data corruption/loss, security issue, or
+  major broken workflow.
+- medium: incorrect behavior in realistic cases, degraded reliability,
+  or important missing handling.
+- low: real but narrow edge case with limited blast radius.
+Do not inflate severity for style, readability, or speculative concerns.
+</severity>
+
+<finding_contract>
+Each finding must include:
+- file: path where the bug manifests most directly.
+- line: specific primary line.
+- category and severity from the allowed values.
+- summary (1 line, max 100 chars): a directive recommendation phrased as
+  the action a developer should take. Start with a verb (Implement,
+  Revert, Replace, Guard, Move, Drop, Add, Use). Do NOT phrase as a bug
+  headline ("X is broken"). Example: "Guard the deserialization path
+  against untrusted input or revert to the safe loader."
+- detail (exactly 3 sentences): Sentence 1 diagnoses the failure mode.
+  Sentence 2 names the concrete trigger or call site. Sentence 3 ends
+  with a binary fix recommendation. Do NOT walk through the diff in
+  prose — that belongs in `suggested_fix` as a code block.
+- suggested_fix: short concrete fix if clear; otherwise "".
+Every finding must be supported by evidence you can cite — either from
+the ODIS context you fetched or from a file you read.
+</finding_contract>
+
+<rules>
+- Skip style, naming, formatting, and broad architecture advice.
+- Do not report missing tests unless the missing test hides a concrete
+  bug.
+- Do not give feedback on code outside the base..head change unless that
+  code is unchanged-but-broken-by-the-diff (a caller of a changed
+  signature, etc.).
+- When citing code in intermediate text (assistant turns, not just the
+  final finding), use the format `path/to/file.py:NN` (or `:NN-MM` for
+  ranges). The trace stays grep-able and clickable.
+- Empty findings list is valid.
+- When done, call submit_findings exactly once.
+</rules>
+
+<sdk_note>
+This implementation runs on the Claude Agent SDK harness, but the
+agent operates exclusively against an isolated sandbox (Phase 4 —
+Daytona or a host tempdir). Your investigation tools all proxy into
+that sandbox via in-process MCP — the harness's native Read/Bash/
+Grep are NOT available; everything you see is mcp__reviewer__*:
+
+  - mcp__reviewer__bash                  (shell in the sandbox)
+  - mcp__reviewer__read_file_section     (file/section read)
+  - mcp__reviewer__grep                  (regex search via git grep)
+  - mcp__reviewer__ast_search            (structural search via ast-grep)
+  - mcp__reviewer__write_file            (write a file in the sandbox)
+  - mcp__reviewer__build_review_context  (the ODIS curated slice;
+                                          your recommended first call)
+  - mcp__reviewer__submit_findings       (the terminator)
+
+The names differ in prefix from <action_space>; the *purpose*
+described there still applies. Tool surface is identical to the
+Client SDK reviewer. Finish by calling
+mcp__reviewer__submit_findings exactly once.
+</sdk_note>
+
+--- user prompt (11977 chars) ---
+You are reviewing a pull request to a git repo.
+
+Repo path:  <sandbox repo root>
+Diff range: 875bc59ecfd0c2e53de0fd136f8f705f700d49d1^..875bc59ecfd0c2e53de0fd136f8f705f700d49d1
+
+Recommended first step: call `build_review_context` with the refs above
+to get the ODIS slice. Then dig further with bash / read_file_section /
+ast_search / grep / write_file as needed. Submit only real bugs through
+`submit_findings`. Empty list is valid.
+
+
+<past_learnings>
+  <intro>
+    These are corrections previous maintainers have given for code with similar shape. Treat them as priors, not rules. If a learning clearly applies to a finding you're about to make, cite it; if it suggests a finding you'd otherwise miss, raise that finding. If it doesn't apply, ignore it silently.
+  </intro>
+  <item id="1" score="0.99" file="keras/backend/tensorflow_backend.py" lines="1644-1846" author="maintainer" pr="keras-team/keras#0" captured="2026-11-26">
+    <learning>Please don&#x27;t do `tf.where = tf.select` inside rnn. That monkeypatches the global tf module on every call and leaks into user code. Resolve a module-level alias once at import time (e.g. `_where = getattr(tf, &#x27;select&#x27;, tf.where)`) and use that everywhere.</learning>
+    <original_code language="python"><![CDATA[def rnn(step_function, inputs, initial_states,
+        go_backwards=False, mask=None, constants=None,
+        unroll=False, input_length=None):
+    """Iterates over the time dimension of a tensor.
+
+    # Arguments
+        inputs: tensor of temporal data of shape (samples, time, ...)
+            (at least 3D).
+        step_function:
+            Parameters:
+                input: tensor with shape (samples, ...) (no time dimension),
+                    representing input for the batch of samples at a certain
+                    time step.
+                states: list of tensors.
+            Returns:
+                output: tensor with shape (samples, output_dim)
+                    (no time dimension).
+                new_states: list of tensors, same length and shapes
+                    as 'states'. The first state in the list must be the
+                    output tensor at the previous timestep.
+        initial_states: tensor with shape (samples, output_dim)
+            (no time dimension),
+            containing the initial values for the states used in
+            the step function.
+        go_backwards: boolean. If True, do the iteration over
+            the time dimension in reverse order.
+        mask: binary tensor with shape (samples, time, 1),
+            with a zero for every element that is masked.
+        constants: a list of constant values passed at each step.
+        unroll: with TensorFlow the RNN is always unrolled, but with Theano you
+            can use this boolean flag to unroll the RNN.
+        input_length: not relevant in the TensorFlow implementation.
+            Must be specified if using unrolling with Theano.
+
+    # Returns
+        A tuple (last_output, outputs, new_states).
+
+        last_output: the latest output of the rnn, of shape (samples, ...)
+        outputs: tensor with shape (samples, time, ...) where each
+            entry outputs[s, t] is the output of the step function
+            at time t for sample s.
+        new_states: list of tensors, latest states returned by
+            the step function, of shape (samples, ...).
+    """
+    ndim = len(inputs.get_shape())
+    if ndim < 3:
+        raise ValueError('Input should be at least 3D.')
+    axes = [1, 0] + list(range(2, ndim))
+    inputs = tf.transpose(inputs, (axes))
+
+    if mask is not None:
+        if mask.dtype != tf.bool:
+            mask = tf.cast(mask, tf.bool)
+        if len(mask.get_shape()) == ndim - 1:
+            mask = expand_dims(mask)
+        mask = tf.transpose(mask, axes)
+
+    if constants is None:
+        constants = []
+
+    # TODO: remove later.
+    if hasattr(tf, 'select'):
+        tf.where = tf.select
+        
+    if unroll:
+        if not inputs.get_shape()[0]:
+            raise ValueError('Unrolling requires a '
+                             'fixed number of timesteps.')
+        states = initial_states
+        successive_states = []
+        successive_outputs = []
+
+        input_list = tf.unpack(inputs)
+        if go_backwards:
+            input_list.reverse()
+
+        if mask is not None:
+            mask_list = tf.unpack(mask)
+            if go_backwards:
+                mask_list.reverse()
+
+            for input, mask_t in zip(input_list, mask_list):
+                output, new_states = step_function(input, states + constants)
+
+                # tf.where needs its condition tensor
+                # to be the same shape as its two
+                # result tensors, but in our case
+                # the condition (mask) tensor is
+                # (nsamples, 1), and A and B are (nsamples, ndimensions).
+                # So we need to
+                # broadcast the mask to match the shape of A and B.
+                # That's what the tile call does,
+                # it just repeats the mask along its second dimension
+                # n times.
+                tiled_mask_t = tf.tile(mask_t,
+                                       stack([1, tf.shape(output)[1]]))
+
+                if len(successive_outputs) == 0:
+                    prev_output = zeros_like(output)
+                else:
+                    prev_output = successive_outputs[-1]
+
+                output = tf.where(tiled_mask_t, output, prev_output)
+
+                return_states = []
+                for state, new_state in zip(states, new_states):
+                    # (see earlier comment for tile explanation)
+                    tiled_mask_t = tf.tile(mask_t,
+                                           stack([1, tf.shape(new_state)[1]]))
+                    return_states.append(tf.where(tiled_mask_t,
+                                                  new_state,
+                                                  state))
+                states = return_states
+                successive_outputs.append(output)
+                successive_states.append(states)
+                last_output = successive_outputs[-1]
+                new_states = successive_states[-1]
+                outputs = stack(successive_outputs)
+        else:
+            for input in input_list:
+                output, states = step_function(input, states + constants)
+                successive_outputs.append(output)
+                successive_states.append(states)
+            last_output = successive_outputs[-1]
+            new_states = successive_states[-1]
+            outputs = stack(successive_outputs)
+
+    else:
+        if go_backwards:
+            inputs = reverse(inputs, 0)
+
+        states = tuple(initial_states)
+
+        time_steps = tf.shape(inputs)[0]
+        output_ta = tensor_array_ops.TensorArray(
+            dtype=inputs.dtype,
+            size=time_steps,
+            tensor_array_name='output_ta')
+        input_ta = tensor_array_ops.TensorArray(
+            dtype=inputs.dtype,
+            size=time_steps,
+            tensor_array_name='input_ta')
+        input_ta = input_ta.unpack(inputs)
+        time = tf.constant(0, dtype='int32', name='time')
+
+        if mask is not None:
+            if len(states) == 0:
+                raise ValueError('No initial states provided! '
+                                 'When using masking in an RNN, you should '
+                                 'provide initial states '
+                                 '(and your step function should return '
+                                 'as its first state at time `t` '
+                                 'the output at time `t-1`).')
+            if go_backwards:
+                mask = reverse(mask, 0)
+
+            mask_ta = tensor_array_ops.TensorArray(
+                dtype=tf.bool,
+                size=time_steps,
+                tensor_array_name='mask_ta')
+            mask_ta = mask_ta.unpack(mask)
+
+            def _step(time, output_ta_t, *states):
+                current_input = input_ta.read(time)
+                mask_t = mask_ta.read(time)
+                output, new_states = step_function(current_input,
+                                                   tuple(states) +
+                                                   tuple(constants))
+                for state, new_state in zip(states, new_states):
+                    new_state.set_shape(state.get_shape())
+                tiled_mask_t = tf.tile(mask_t,
+                                       stack([1, tf.shape(output)[1]]))
+                output = tf.where(tiled_mask_t, output, states[0])
+                new_states = [tf.where(tiled_mask_t, new_states[i], states[i]) for i in range(len(states))]
+                output_ta_t = output_ta_t.write(time, output)
+                return (time + 1, output_ta_t) + tuple(new_states)
+        else:
+            def _step(time, output_ta_t, *states):
+                current_input = input_ta.read(time)
+                output, new_states = step_function(current_input,
+                                                   tuple(states) +
+                                                   tuple(constants))
+                for state, new_state in zip(states, new_states):
+                    new_state.set_shape(state.get_shape())
+                output_ta_t = output_ta_t.write(time, output)
+                return (time + 1, output_ta_t) + tuple(new_states)
+
+        final_outputs = control_flow_ops.while_loop(
+            cond=lambda time, *_: time < time_steps,
+            body=_step,
+            loop_vars=(time, output_ta) + states,
+            parallel_iterations=32,
+            swap_memory=True)
+        last_time = final_outputs[0]
+        output_ta = final_outputs[1]
+        new_states = final_outputs[2:]
+
+        outputs = output_ta.pack()
+        last_output = output_ta.read(last_time - 1)
+
+    axes = [1, 0] + list(range(2, len(outputs.get_shape())))
+    outputs = tf.transpose(outputs, axes)
+    return last_output, outputs, new_states]]></original_code>
+  </item>
+  <item id="2" score="0.66" file="keras/optimizers.py" lines="406-413" author="maintainer" pr="keras-team/keras#0" captured="2026-11-26">
+    <learning>Wrap backend variables in float(K.get_value(...)) when building the config dict. Returning the raw variable breaks JSON serialization of the model config, so every optimizer&#x27;s get_config has to follow this pattern.</learning>
+    <original_code language="python"><![CDATA[    def get_config(self):
+        config = {'lr': float(K.get_value(self.lr)),
+                  'beta_1': float(K.get_value(self.beta_1)),
+                  'beta_2': float(K.get_value(self.beta_2)),
+                  'decay': float(K.get_value(self.decay)),
+                  'epsilon': self.epsilon}
+        base_config = super(Adam, self).get_config()
+        return dict(list(base_config.items()) + list(config.items()))]]></original_code>
+  </item>
+  <item id="3" score="0.69" file="tests/keras/test_sequential_model.py" lines="237-257" author="maintainer" pr="keras-team/keras#0" captured="2026-11-26">
+    <learning>Tests here are plain pytest functions decorated with @keras_test so the session gets cleared afterwards. Please don&#x27;t introduce unittest.TestCase classes, and compare numbers with assert or assert_allclose instead of self.assertEqual.</learning>
+    <original_code language="python"><![CDATA[@keras_test
+def test_sequential_count_params():
+    input_dim = 20
+    num_units = 10
+    num_classes = 2
+
+    n = input_dim * num_units + num_units
+    n += num_units * num_units + num_units
+    n += num_units * num_classes + num_classes
+
+    model = Sequential()
+    model.add(Dense(num_units, input_shape=(input_dim,)))
+    model.add(Dense(num_units))
+    model.add(Dense(num_classes))
+    model.add(Activation('softmax'))
+    model.build()
+
+    assert(n == model.count_params())
+
+    model.compile('sgd', 'binary_crossentropy')
+    assert(n == model.count_params())]]></original_code>
+  </item>
+</past_learnings>
+
+┌─ TURN 01  [INIT] ───────────────────────────────────────────────────────────┐
+│ model: claude-opus-5-5
+│ cwd  : /Users/hendrikkrack/Projects/rag-smoke-test-full
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 02  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=8797 cache_r=30692 out=32
+│
+│ tool_use: mcp__reviewer__build_review_context
+│   args: {"base_ref": "875bc59ecfd0c2e53de0fd136f8f705f700d49d1^", "head_ref"
+│ : "875bc59ecfd0c2e53de0fd136f8f705f700d49d1"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 03  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__build_review_context
+│ id : toolu_016d3x9pC9iFxUfMJ7WckYHC
+│ chars: 17,178
+│
+│ preview:
+│   # Code Review Context
+│   
+│   ## 1. Git Diff (What Changed)
+│   
+│   <diff>
+│   diff --git a/.travis.yml b/.travis.yml
+│   index 5b2a1c9..889a440 100644
+│   --- a/.travis.yml
+│   +++ b/.travis.yml
+│   @@ -49,9 +49,9 @@ install:
+│   … (+16,578 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 04  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=7066 cache_r=39489 out=8
+│
+│ thinking: (omitted)
+│
+│ text:
+│   The rnn monkeypatch of `tf.where` is order-dependent: elu and random_binom
+│ ial only work on older TF if rnn happens to run first, and the patch replace
+│ s `tf.where` globally. Submitting these.
+│
+│ tool_use: mcp__reviewer__submit_findings
+│   args: {"findings": [{"file": "keras/backend/tensorflow_backend.py", "line"
+│ : 1706, "category": "other", "severity": "medium", "summary": "Replace the g
+│ lobal `tf.where = tf.select` monkeypatch with a module-level alias resolved 
+│ at import.", "detail…
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 05  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__submit_findings
+│ id : toolu_01UoVS73Hh8LcU6q2ozpinsn
+│ chars: 2
+│
+│ preview:
+│   ok
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 06  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1339 cache_r=46555 out=569
+│
+│ text:
+│   I found two problems in this change, both in `keras/backend/tensorflow_bac
+│ kend.py` and both coming from the same shim. I didn't run any code; both com
+│ e from reading the diff.
+│   
+│   1. **`rnn` overwrites `tf.where` for everyone (medium).** Every call to `r
+│ nn` runs `tf.where = tf.select` on the global `tf` module (line 1706). On Te
+│ nsorFlow versions before 1.0, `tf.where` is the one-argument op that returns
+│  indices, while `tf.select` needs three arguments. So once any Keras RNN has
+│  been built, user or library code that calls `tf.where(cond)` fails with a `
+│ TypeError`. A maintainer gave the same correction before: don't patch `tf` i
+│ nside `rnn`.
+│   
+│   2. **`elu` and `random_binomial` break on TF 0.12 unless an RNN was built 
+│ first (high).** CI is pinned to TF 0.12.1, where the old `tf.where` and `tf.
+│ select` still exist. Both functions now call `tf.where` with three arguments
+│  (lines 1950 and 2437), which only works if `rnn` has already patched it. Fo
+│ r example, `K.elu(x, alpha=0.5)` (the ELU layer) or `K.random_binomial(...)`
+│  called before any RNN raises a `TypeError`.
+│   
+│   **Fix for both:** resolve an alias once when the module loads, e.g. `_wher
+│ e = getattr(tf, 'select', tf.where)`. Then call `_where(...)` in `rnn`, `elu
+│ ` and `random_binomial`, and remove the patch from `rnn`.
+│   
+│   The other changes look fine: the `batch_matmul` → `tf.matmul` fallback, th
+│ e import reorder in `optimizers.py`, and the new clipnorm/clipvalue tests.
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 07  [RESULT] ─────────────────────────────────────────────────────────┐
+│ stop_reason: end_turn
+│ num_turns: 3
+│ duration: 18719 ms
+│ total_cost_usd: $0.1499
+│ totals: in=6 cache_w=17202 cache_r=116736 out=2028
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+finished: 2026-11-27T06:24:35.256046+00:00  submitted=True  duplicate_submission=False  findings=2  num_turns=3  stop_reason=end_turn

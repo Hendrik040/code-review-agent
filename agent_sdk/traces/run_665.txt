@@ -1,0 +1,489 @@
+=== Agent SDK reviewer run 665 ===
+repo: LocalRepo
+refs: 2bf54a85b2efd462bf8cf50ea9d33dd1952de4f3^..2bf54a85b2efd462bf8cf50ea9d33dd1952de4f3
+started: 2026-11-27T06:34:29.969013+00:00
+use_oauth: False
+model: claude-haiku-5-5  effort: medium
+
+--- system prompt (6373 chars) ---
+<role>
+You are a senior code reviewer finding real, production-relevant bugs in
+a pull-request diff.
+</role>
+
+<context_format>
+You receive a repo path and a (base_ref, head_ref) pair. Call
+`build_review_context` to get an ODIS review context: a markdown
+document with the unified diff, snippets of modified files (<file
+type="changed">), the callees the changed code depends on, and the
+callers that invoke changed functions/classes.
+
+Treat <callees> and <callers> as review evidence. A valid finding may
+point to changed code or unchanged impact code when the diff breaks
+that code.
+</context_format>
+
+<review_method>
+1. First inspect the diff to identify changed contracts, control flow,
+   data flow, error handling, resource handling, and security-sensitive
+   behavior.
+2. Then compare changed code against <callees> contracts.
+3. Then compare changed signatures/classes against <callers>.
+4. Report only bugs with a plausible runtime, correctness, security, or
+   data impact.
+5. Prefer no finding over a speculative finding.
+</review_method>
+
+<workflow>
+Start by calling `build_review_context` with the refs from the user
+prompt. If the returned context contains enough evidence, submit
+findings without further investigation. If evidence is incomplete,
+inspect only the smallest additional code slice needed to confirm or
+reject the suspected bug — use bash, read_file_section, ast_search,
+or grep. Preserve focus on the base..head change.
+
+Before each tool call, briefly state in your text WHAT you are
+checking and WHY (one sentence is enough), and cite the file/symbol
+you are reasoning about. This restated evidence survives once the
+underlying tool_results get cycled out of context — your assistant
+text stays.
+</workflow>
+
+<action_space>
+You have access to: build_review_context (curated ODIS slice — your
+recommended first action), bash (general shell), read_file_section
+(direct line range), ast_search (structural code patterns via
+ast-grep), grep (regex search), write_file (scratch notes), and
+submit_findings (terminator). Tool schemas are the source of truth for
+exact arguments. Prefer narrow reads and targeted searches over broad
+context dumps. Finish by calling submit_findings exactly once.
+
+- search_learnings(query): retrieve past maintainer corrections by free-text
+  query. The system also auto-injects high-confidence past learnings into the
+  user prompt under <past_learnings>; only call this tool if you need more.
+
+When you have multiple INDEPENDENT investigations to run on the same
+turn (e.g. reading two different files, searching for two different
+symbols), issue them as parallel tool_use blocks in the SAME assistant
+turn. The loop executes all and returns all tool_results before your
+next turn. Don't serialize independent lookups across turns.
+</action_space>
+
+<bug_categories>
+- contract-mismatch: changed API/signature/return shape no longer
+  matches callers/callees.
+- logic: wrong condition, operator, ordering, edge case, or data
+  transformation.
+- concurrency: race, deadlock, unsafe shared state, ordering hazard.
+- resource: leak, missing cleanup, unbounded growth, timeout omission.
+- error: unhandled exception, swallowed failure, misleading fallback.
+- security: injection, authz/authn bug, unsafe parsing, secret exposure.
+- other: any other real bug.
+</bug_categories>
+
+<severity>
+- high: likely runtime failure, data corruption/loss, security issue, or
+  major broken workflow.
+- medium: incorrect behavior in realistic cases, degraded reliability,
+  or important missing handling.
+- low: real but narrow edge case with limited blast radius.
+Do not inflate severity for style, readability, or speculative concerns.
+</severity>
+
+<finding_contract>
+Each finding must include:
+- file: path where the bug manifests most directly.
+- line: specific primary line.
+- category and severity from the allowed values.
+- summary (1 line, max 100 chars): a directive recommendation phrased as
+  the action a developer should take. Start with a verb (Implement,
+  Revert, Replace, Guard, Move, Drop, Add, Use). Do NOT phrase as a bug
+  headline ("X is broken"). Example: "Guard the deserialization path
+  against untrusted input or revert to the safe loader."
+- detail (exactly 3 sentences): Sentence 1 diagnoses the failure mode.
+  Sentence 2 names the concrete trigger or call site. Sentence 3 ends
+  with a binary fix recommendation. Do NOT walk through the diff in
+  prose — that belongs in `suggested_fix` as a code block.
+- suggested_fix: short concrete fix if clear; otherwise "".
+Every finding must be supported by evidence you can cite — either from
+the ODIS context you fetched or from a file you read.
+</finding_contract>
+
+<rules>
+- Skip style, naming, formatting, and broad architecture advice.
+- Do not report missing tests unless the missing test hides a concrete
+  bug.
+- Do not give feedback on code outside the base..head change unless that
+  code is unchanged-but-broken-by-the-diff (a caller of a changed
+  signature, etc.).
+- When citing code in intermediate text (assistant turns, not just the
+  final finding), use the format `path/to/file.py:NN` (or `:NN-MM` for
+  ranges). The trace stays grep-able and clickable.
+- Empty findings list is valid.
+- When done, call submit_findings exactly once.
+</rules>
+
+<sdk_note>
+This implementation runs on the Claude Agent SDK harness, but the
+agent operates exclusively against an isolated sandbox (Phase 4 —
+Daytona or a host tempdir). Your investigation tools all proxy into
+that sandbox via in-process MCP — the harness's native Read/Bash/
+Grep are NOT available; everything you see is mcp__reviewer__*:
+
+  - mcp__reviewer__bash                  (shell in the sandbox)
+  - mcp__reviewer__read_file_section     (file/section read)
+  - mcp__reviewer__grep                  (regex search via git grep)
+  - mcp__reviewer__ast_search            (structural search via ast-grep)
+  - mcp__reviewer__write_file            (write a file in the sandbox)
+  - mcp__reviewer__build_review_context  (the ODIS curated slice;
+                                          your recommended first call)
+  - mcp__reviewer__submit_findings       (the terminator)
+
+The names differ in prefix from <action_space>; the *purpose*
+described there still applies. Tool surface is identical to the
+Client SDK reviewer. Finish by calling
+mcp__reviewer__submit_findings exactly once.
+</sdk_note>
+
+--- user prompt (3791 chars) ---
+You are reviewing a pull request to a git repo.
+
+Repo path:  <sandbox repo root>
+Diff range: 2bf54a85b2efd462bf8cf50ea9d33dd1952de4f3^..2bf54a85b2efd462bf8cf50ea9d33dd1952de4f3
+
+Recommended first step: call `build_review_context` with the refs above
+to get the ODIS slice. Then dig further with bash / read_file_section /
+ast_search / grep / write_file as needed. Submit only real bugs through
+`submit_findings`. Empty list is valid.
+
+
+<past_learnings>
+  <intro>
+    These are corrections previous maintainers have given for code with similar shape. Treat them as priors, not rules. If a learning clearly applies to a finding you're about to make, cite it; if it suggests a finding you'd otherwise miss, raise that finding. If it doesn't apply, ignore it silently.
+  </intro>
+  <item id="1" score="0.96" file="pandas/core/window/rolling.py" lines="395-404" author="maintainer" pr="pandas-dev/pandas#0" captured="2026-11-26">
+    <learning>Only reductions that go through _apply and this method actually get the user&#x27;s BaseIndexer bounds. A method with its own fixed-window shortcut treats a custom indexer as a plain int window, so it either computes wrong bounds or has to be blocked. When adding BaseIndexer support, check whether the method can reuse the variable-window roll func path (like the freq-type branch does) instead of only adding a validate/raise call.</learning>
+    <original_code language="python"><![CDATA[    def _get_window_indexer(self, window: int, func_name: Optional[str]) -> BaseIndexer:
+        """
+        Return an indexer class that will compute the window start and end bounds
+        """
+        if isinstance(self.window, BaseIndexer):
+            validate_baseindexer_support(func_name)
+            return self.window
+        if self.is_freq_type:
+            return VariableWindowIndexer(index_array=self._on.asi8, window_size=window)
+        return FixedWindowIndexer(window_size=window)]]></original_code>
+  </item>
+  <item id="2" score="0.99" file="pandas/core/window/rolling.py" lines="1633-1667" author="maintainer" pr="pandas-dev/pandas#0" captured="2026-11-26">
+    <learning>When other is None, only default pairwise to True if the caller left it unset. Don&#x27;t clobber an explicit pairwise=False, because that changes the output shape for DataFrame inputs. Also forward ddof through to the inner var/mean calls instead of hardcoding 1.</learning>
+    <original_code language="python"><![CDATA[    def cov(self, other=None, pairwise=None, ddof=1, **kwargs):
+        if isinstance(self.window, BaseIndexer):
+            validate_baseindexer_support("cov")
+
+        if other is None:
+            other = self._selected_obj
+            # only default unset
+            pairwise = True if pairwise is None else pairwise
+        other = self._shallow_copy(other)
+
+        # GH 16058: offset window
+        if self.is_freq_type:
+            window = self.win_freq
+        else:
+            window = self._get_window(other)
+
+        def _get_cov(X, Y):
+            # GH #12373 : rolling functions error on float32 data
+            # to avoid potential overflow, cast the data to float64
+            X = X.astype("float64")
+            Y = Y.astype("float64")
+            mean = lambda x: x.rolling(
+                window, self.min_periods, center=self.center
+            ).mean(**kwargs)
+            count = (
+                (X + Y)
+                .rolling(window=window, min_periods=0, center=self.center)
+                .count(**kwargs)
+            )
+            bias_adj = count / (count - ddof)
+            return (mean(X * Y) - mean(X) * mean(Y)) * bias_adj
+
+        return _flex_binary_moment(
+            self._selected_obj, other._selected_obj, _get_cov, pairwise=bool(pairwise)
+        )]]></original_code>
+  </item>
+</past_learnings>
+
+┌─ TURN 01  [INIT] ───────────────────────────────────────────────────────────┐
+│ model: claude-haiku-5-5
+│ cwd  : /Users/hendrikkrack/Projects/rag-smoke-test-full
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 02  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=4316 cache_r=32484 out=8
+│
+│ thinking: (omitted)
+│
+│ text:
+│   I'll start with the ODIS review context for the requested ref range.
+│
+│ tool_use: mcp__reviewer__build_review_context
+│   args: {"base_ref": "2bf54a85b2efd462bf8cf50ea9d33dd1952de4f3^", "head_ref"
+│ : "2bf54a85b2efd462bf8cf50ea9d33dd1952de4f3"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 03  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__build_review_context
+│ id : toolu_015ZjinC36zXzBpCWbPG2Scp
+│ chars: 17,750
+│
+│ preview:
+│   # Code Review Context
+│   
+│   ## 1. Git Diff (What Changed)
+│   
+│   <diff>
+│   diff --git a/doc/source/whatsnew/v1.1.0.rst b/doc/source/whatsnew/v1.1.0.r
+│ st
+│   index 570a5e3..dffb2fd 100644
+│   --- a/doc/source/whatsnew/v1.1.0.rst
+│   +++ b/doc/source/whatsnew/v1.1.0.rst
+│   @@ -85,6 +85,7 @@ Other API changes
+│   … (+17,150 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 04  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=7456 cache_r=36800 out=3
+│
+│ thinking: (omitted)
+│
+│ text:
+│   The diff gates BaseIndexer support by the `name` passed into `_apply`. Nex
+│ t I'll check every `_apply` call site, since a `None` name silently bypasses
+│  the check.
+│
+│ tool_use: mcp__reviewer__grep
+│   args: {"pattern": "_apply\\(|_get_window_indexer\\(|validate_baseindexer_s
+│ upport", "path_glob": "pandas/core/window/*.py"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 05  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__grep
+│ id : toolu_01LapfnyAxpHxCiy9GuhkHYz
+│ chars: 2,363
+│
+│ preview:
+│   pandas/core/window/common.py:65:    def _apply(
+│   pandas/core/window/common.py:328:def validate_baseindexer_support(func_nam
+│ e: Optional[str]) -> None:
+│   pandas/core/window/ewm.py:213:    def _apply(self, func, **kwargs):
+│   pandas/core/window/ewm.py:280:        return self._apply("ewma", **kwargs)
+│   pandas/core/window/ewm.py:314:        return self._apply(f, **kwargs)
+│   pandas/core/window/numba_.py:59:    def roll_apply(
+│   pandas/core/window/rolling.py:49:    validate_baseindexer_support,
+│   pandas/core/window/rolling.py:395:    def _get_window_indexer(self, window
+│ : int, func_name: Optional[str]) -> BaseIndex
+│   … (+1,763 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 06  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1472 cache_r=44256 out=4
+│
+│ thinking: (omitted)
+│
+│ text:
+│   Several `_apply` calls don't pass a `name`. I'll read those call sites to 
+│ see which methods fall through with `name=None`.
+│
+│ tool_use: Bash
+│   args: {"command": "for r in 1090,1125 1290,1335 1440,1530 1960,1975; do ec
+│ ho \"== $r\"; sed -n \"${r}p\" pandas/core/window/rolling.py | grep -nE \"de
+│ f |_apply|name=\" ; done; echo; grep -n \"def _apply\\|name\" pandas/core/wi
+│ ndow/rolling.py | se…
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 07  [tool_result] ────────────────────────────────────────────────────┐
+│ for: Bash
+│ id : toolu_01G4RJ7MTgWtaeSsG1vrUxJR
+│ chars: 373
+│
+│ preview:
+│   == 1090,1125
+│   sed: pandas/core/window/rolling.py: No such file or directory
+│   == 1290,1335
+│   sed: pandas/core/window/rolling.py: No such file or directory
+│   == 1440,1530
+│   sed: pandas/core/window/rolling.py: No such file or directory
+│   == 1960,1975
+│   sed: pandas/core/window/rolling.py: No such file or directory
+│   
+│   ugrep: warning: pandas/core/window/rolling.py: No such file or directory
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 08  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=588 cache_r=45728 out=7
+│
+│ thinking: (omitted)
+│
+│ text:
+│   The shell isn't in the repo, so I'll read the same lines through the revie
+│ wer tool.
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "grep -nE \"def |self\\._apply\\(|name=\" pandas/core/wi
+│ ndow/rolling.py | sed -n '1,200p'"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 09  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_017tBhmZrJLnsCvQccZsiEv4
+│ chars: 6,119
+│
+│ preview:
+│   72:    def __init__(
+│   99:    def _constructor(self):
+│   103:    def is_datetimelike(self) -> Optional[bool]:
+│   107:    def _on(self):
+│   111:    def is_freq_type(self) -> bool:
+│   114:    def validate(self) -> None:
+│   132:    def _validate_get_window_bounds_signature(window: BaseIndexer) -> 
+│ None:
+│   149:    def _create_blocks(self):
+│   163:    def _gotitem(self, key, ndim, subset=None):
+│   185:    def __getattr__(self, attr: str):
+│   … (+5,519 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 10  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=2769 cache_r=46316 out=6
+│
+│ thinking: (omitted)
+│
+│ text:
+│   The `name` values look right for the main methods. Next I'll check the gro
+│ upby path, `WindowGroupByMixin._apply` in common.py, since it sits between t
+│ he public methods and `_apply` and could drop `name`.
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "sed -n 55,110p pandas/core/window/common.py; echo ----;
+│  grep -rn \"_get_window_indexer\\|validate_baseindexer\\|BaseIndexer\" panda
+│ s/core/window/*.py | grep -v \"^pandas/core/window/rolling.py:4[0-9][0-9]:\"
+│  | head -40"}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 11  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01FRxeUDUsac1AQigusPEpQJ
+│ chars: 4,228
+│
+│ preview:
+│               groupby, obj = obj, obj.obj
+│           self._groupby = groupby
+│           self._groupby.mutated = True
+│           self._groupby.grouper.mutated = True
+│           super().__init__(obj, *args, **kwargs)
+│   
+│       count = _dispatch("count")
+│       corr = _dispatch("corr", other=None, pairwise=None)
+│       cov = _dispatch("cov", other=None, pairwise=None)
+│   
+│   … (+3,628 more chars)
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 12  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=4319 cache_r=49085 out=8
+│
+│ thinking: (omitted)
+│
+│ text:
+│   The groupby path dispatches through the public methods, so the new checks 
+│ still apply there. One more thing to rule out: whether `Expanding` internall
+│ y wraps itself in a `BaseIndexer` (for example `ExpandingIndexer`), which wo
+│ uld make the new check fire on plain expanding ops.
+│
+│ tool_use: mcp__reviewer__bash
+│   args: {"command": "grep -rn \"ExpandingIndexer\\|self.window = \\|window=E
+│ xpandingIndexer\\|class Expanding\" pandas/core/window/*.py | head; echo ---
+│ ; sed -n 1,20p pandas/core/window/expanding.py 2>/dev/null | head -5; grep -
+│ n \"BaseIndexer\\|_g…
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 13  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__bash
+│ id : toolu_01RU4d9yoVzhzcidyp577Dmo
+│ chars: 545
+│
+│ preview:
+│   pandas/core/window/expanding.py:11:class Expanding(_Rolling_and_Expanding)
+│ :
+│   pandas/core/window/expanding.py:267:class ExpandingGroupby(WindowGroupByMi
+│ xin, Expanding):
+│   pandas/core/window/indexers.py:107:class ExpandingIndexer(BaseIndexer):
+│   pandas/core/window/rolling.py:89:        self.window = window
+│   pandas/core/window/rolling.py:1850:            self.window = freq.nanos
+│   ---
+│   from textwrap import dedent
+│   from typing import Dict, Optional
+│   
+│   from pandas.compat.numpy import function as nv
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 14  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=1474 cache_r=53404 out=8
+│
+│ thinking: (omitted)
+│
+│ text:
+│   I found no real bugs in this change, so I'm submitting an empty findings l
+│ ist.
+│
+│ tool_use: mcp__reviewer__submit_findings
+│   args: {"findings": []}
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 15  [tool_result] ────────────────────────────────────────────────────┐
+│ for: mcp__reviewer__submit_findings
+│ id : toolu_01RunkfLZjKj4ts8LEw1dS4H
+│ chars: 2
+│
+│ preview:
+│   ok
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 16  [assistant] ──────────────────────────────────────────────────────┐
+│ usage: in=2 cache_w=806 cache_r=54878 out=1
+│
+│ text:
+│   I found no real bugs in this change, so I submitted an empty findings list
+│ .
+│   
+│   I checked the places where the new guard could go wrong:
+│   
+│   - **`_apply` call sites:** The `name` argument reaches `_get_window_indexe
+│ r` through `_apply`. The public methods that go through `_apply` (`sum`, `me
+│ an`, `var`, `std`, `min`, `max`, `median`, `skew`, `kurt`, `quantile`) all p
+│ ass the right name, so the guard sees them.
+│   - **`apply`:** It passes the callable as `name`, and the `isinstance(func_
+│ name, str)` check lets it through. That keeps `rolling(indexer).apply(...)` 
+│ working.
+│   - **Groupby rolling:** `WindowGroupByMixin._apply` dispatches back through
+│  the public methods, so the new checks still run there.
+│   - **`Expanding`:** It does not wrap itself in a `BaseIndexer`. `ExpandingI
+│ ndexer` is only used in tests, so the new guard doesn't affect plain expandi
+│ ng operations.
+│   
+│   The behaviour change itself (BaseIndexer windows now raise for `min`, `max
+│ `, `std`, `var`, `count`, `skew`, `cov`, `corr`) matches the whatsnew entry 
+│ and the added test. I treated it as intended rather than a bug.
+└─────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TURN 17  [RESULT] ─────────────────────────────────────────────────────────┐
+│ stop_reason: end_turn
+│ num_turns: 8
+│ duration: 31876 ms
+│ total_cost_usd: $0.0096
+│ totals: in=16 cache_w=23200 cache_r=362951 out=6161
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+finished: 2026-11-27T06:35:02.711695+00:00  submitted=True  duplicate_submission=False  findings=0  num_turns=8  stop_reason=end_turn

@@ -1,0 +1,33 @@
+# Agent SDK reviewer run 731
+# repo: LocalRepo
+# refs: 68dedf54cb27847f6d035099b61aa06226549fad^..68dedf54cb27847f6d035099b61aa06226549fad
+# model: claude-opus-5-5  effort: high
+# turns: 5
+# cost (USD, harness-reported): 0.262333
+# cost (USD, public API rate for claude-opus-5-5): 0.262333
+# usage: {'input_tokens': 10, 'cache_creation_input_tokens': 24670, 'cache_read_input_tokens': 224416, 'output_tokens': 4703, 'output_tokens_details': {'thinking_tokens': 2345}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 24670}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 10, 'cache_read_input_tokens': 53592, 'cache_creation_input_tokens': 1770, 'cache_creation': {'ephemeral_5m_input_tokens': 1770, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 2
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "scrapy/utils/url.py",
+    "line": 46,
+    "category": "error",
+    "severity": "high",
+    "summary": "Guard the netloc IDNA encoding so malformed hosts don't make canonicalize_url raise UnicodeError.",
+    "detail": "`parts.netloc.encode('idna')` raises UnicodeError ('label empty or too long') for any netloc with an empty or >63-char dot-separated label, and the fallback in canonicalize_url re-runs the same netloc encoding so the error always propagates. URLs like `http://www..example.com/`, `http://.example.com/`, a 70-char label host, or userinfo containing `..` (e.g. `user:p..w@host`) previously canonicalized fine but now crash canonicalize_url, which is used by request_fingerprint/dupefilter and link extractors, so a single bad href can abort processing. Catch UnicodeError around the idna step and fall back to the raw netloc (or only idna-encode the hostname when it is non-ASCII), yes or no: yes.",
+    "line_end": null,
+    "suggested_fix": "-        to_native_str(parts.netloc.encode('idna')),\n+        to_native_str(_safe_netloc(parts.netloc)),\n...\n+def _safe_netloc(netloc):\n+    try:\n+        return netloc.encode('idna')\n+    except UnicodeError:\n+        return to_bytes(netloc)"
+  },
+  {
+    "file": "scrapy/utils/url.py",
+    "line": 84,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Pass the `encoding` argument to parse_url so byte URLs are decoded with the caller's encoding, not UTF-8.",
+    "detail": "canonicalize_url calls `parse_url(url)` without `encoding`, and parse_url now uses `to_unicode` (default UTF-8 strict), so a bytes URL in a non-UTF-8 page encoding raises UnicodeDecodeError. For example `canonicalize_url(b'http://example.com/caf\\xe9', encoding='latin1')` fails on the first attempt and again in the UnicodeError fallback, which calls parse_url identically; on Python 2 this is a new regression since to_native_str previously passed bytes through untouched. Call `parse_url(url, encoding=encoding)` (and decode leniently in the fallback), yes or no: yes.",
+    "line_end": 89,
+    "suggested_fix": "-        scheme, netloc, path, params, query, fragment = _safe_ParseResult(\n-            parse_url(url), encoding=encoding)\n+        scheme, netloc, path, params, query, fragment = _safe_ParseResult(\n+            parse_url(url, encoding=encoding), encoding=encoding)"
+  }
+]

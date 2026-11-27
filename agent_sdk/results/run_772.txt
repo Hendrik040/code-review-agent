@@ -1,0 +1,53 @@
+# Agent SDK reviewer run 772
+# repo: LocalRepo
+# refs: a3d6fc6defb9cd690a5f66a18130a3aa080f402d^..a3d6fc6defb9cd690a5f66a18130a3aa080f402d
+# model: claude-opus-5-5  effort: high
+# turns: 9
+# cost (USD, harness-reported): 0.322400
+# cost (USD, public API rate for claude-opus-5-5): 0.322400
+# usage: {'input_tokens': 16, 'cache_creation_input_tokens': 26077, 'cache_read_input_tokens': 357356, 'output_tokens': 6024, 'output_tokens_details': {'thinking_tokens': 2563}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 26077}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 809, 'cache_read_input_tokens': 55256, 'cache_creation_input_tokens': 1513, 'cache_creation': {'ephemeral_5m_input_tokens': 1513, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 4
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "tornado/httpserver.py",
+    "line": 194,
+    "category": "contract-mismatch",
+    "severity": "high",
+    "summary": "Accumulate request body chunks in data_received instead of asserting the body is empty.",
+    "detail": "HTTP1Connection._read_chunked_body now calls delegate.data_received once per chunk, but _ServerRequestProcessor.data_received asserts `not self.request.body` and overwrites the body. Any chunked request (Transfer-Encoding: chunked, which this commit says it now supports) with two or more non-empty chunks raises AssertionError on the second chunk. The error escapes _process_message, which catches only BadRequestException and StreamClosedError, so the request fails and the connection is never closed. Append the chunks (and join them in finish()) instead of asserting a single call.",
+    "line_end": null,
+    "suggested_fix": "-    def data_received(self, chunk):\n-        assert not self.request.body\n-        self.request.body = chunk\n+    def data_received(self, chunk):\n+        self._chunks.append(chunk)\n+\n+    def finish(self):\n+        self.request.body = b''.join(self._chunks)\n+        ..."
+  },
+  {
+    "file": "tornado/http1connection.py",
+    "line": 239,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Consume the trailing CRLF (and any trailers) after the zero-length chunk before returning.",
+    "detail": "A chunked body ends with `0\\r\\n\\r\\n`, but _read_chunked_body returns right after reading `0\\r\\n` and leaves the final `\\r\\n` in the stream buffer. On a keep-alive server connection, the next read_until_regex then returns header data that starts with `\\r\\n`, so _parse_headers produces an empty start line and the next request is rejected as malformed (BadRequest/close). Read up to and including the blank line after the last chunk before returning.",
+    "line_end": null,
+    "suggested_fix": "             if chunk_len == 0:\n+                # consume (empty) trailer section terminated by CRLF\n+                yield self.stream.read_until(b\"\\r\\n\")\n                 return"
+  },
+  {
+    "file": "tornado/http1connection.py",
+    "line": 94,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Return right after recursively handling a 1xx response so the body isn't read and finish() isn't called twice.",
+    "detail": "After the recursive _process_message call has handled the final response (reading its body, calling delegate.finish() and closing the client stream), the outer frame keeps going with skip_body=False. It then calls _read_body for the 1xx headers and delegate.finish() a second time. On the client, a 100-continue response with no Content-Length goes to read_until_close on the already-handled or closed stream, which surfaces a StreamClosedError or a duplicate finish. Add `raise gen.Return(...)` (or `return`) immediately after the recursive call.",
+    "line_end": null,
+    "suggested_fix": "                 if code >= 100 and code < 200:\n-                    yield self._process_message(delegate, is_client, method=method)\n+                    ret = yield self._process_message(delegate, is_client, method=method)\n+                    raise gen.Return(ret)"
+  },
+  {
+    "file": "tornado/http1connection.py",
+    "line": 238,
+    "category": "error",
+    "severity": "medium",
+    "summary": "Validate chunk-size lines and chunk terminators and raise BadRequestException instead of ValueError/AssertionError.",
+    "detail": "A malformed chunk length makes `int(chunk_len.strip(), 16)` raise ValueError, and a bad chunk terminator trips the `assert chunk[-2:] == b\"\\r\\n\"`. The server now accepts chunked request bodies from untrusted clients, and _process_message only catches BadRequestException, so these exceptions escape: the connection is never closed and the error is only logged from the IOLoop future. The same applies to the existing `int(content_length)`. Wrap these parses and raise httputil.BadRequestException so the connection is closed cleanly.",
+    "line_end": null,
+    "suggested_fix": "-            chunk_len = int(chunk_len.strip(), 16)\n+            try:\n+                chunk_len = int(chunk_len.strip(), 16)\n+            except ValueError:\n+                raise httputil.BadRequestException(\"Malformed chunk length\")\n..."
+  }
+]

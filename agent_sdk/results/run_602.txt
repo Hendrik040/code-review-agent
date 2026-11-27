@@ -1,0 +1,53 @@
+# Agent SDK reviewer run 602
+# repo: LocalRepo
+# refs: 7a1b9005c220afb9271d20a73e168cf18d0cd631^..7a1b9005c220afb9271d20a73e168cf18d0cd631
+# model: claude-sonnet-5-5  effort: high
+# turns: 3
+# cost (USD, harness-reported): 0.074629
+# cost (USD, public API rate for claude-sonnet-5-5): 0.074629
+# usage: {'input_tokens': 6, 'cache_creation_input_tokens': 14244, 'cache_read_input_tokens': 110473, 'output_tokens': 2796, 'output_tokens_details': {'thinking_tokens': 849}, 'server_tool_use': {'web_search_requests': 0, 'web_fetch_requests': 0}, 'service_tier': 'standard', 'cache_creation': {'ephemeral_1h_input_tokens': 0, 'ephemeral_5m_input_tokens': 14244}, 'inference_geo': 'global', 'iterations': [{'input_tokens': 2, 'output_tokens': 452, 'cache_read_input_tokens': 42815, 'cache_creation_input_tokens': 2237, 'cache_creation': {'ephemeral_5m_input_tokens': 2237, 'ephemeral_1h_input_tokens': 0}, 'type': 'message'}], 'speed': 'standard', 'fallback_credit': None}
+# findings: 4
+# exit_reason: submit_findings
+# ---
+[
+  {
+    "file": "keras/preprocessing/sequence.py",
+    "line": 314,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Treat end_index as inclusive in __getitem__ (arange and randint upper bounds) so the last row isn't dropped.",
+    "detail": "end_index defaults to len(data) - 1 (an inclusive index), but np.arange(..., min(..., self.end_index), ...) and np.random.randint(start, end_index) are half-open, so the last valid row (data[len-1] as a target) is never produced. With the default end_index=None, the final sample is silently excluded in both sequential and shuffled modes; __len__ is computed from the same bound, so it is off by one too. Either default end_index to len(data) (exclusive) or add +1 to the upper bounds in __getitem__ and __len__.",
+    "line_end": null,
+    "suggested_fix": "-            rows = np.arange(i, min(i + self.batch_size * self.stride, self.end_index), self.stride)\n+            rows = np.arange(i, min(i + self.batch_size * self.stride, self.end_index + 1), self.stride)\n-                self.start_index, self.end_index, size=self.batch_size)\n+                self.start_index, self.end_index + 1, size=self.batch_size)"
+  },
+  {
+    "file": "keras/preprocessing/sequence.py",
+    "line": 302,
+    "category": "logic",
+    "severity": "medium",
+    "summary": "Compute the history length as ceil(length / sampling_rate) so batch shape matches range() output.",
+    "detail": "_empty_batch allocates length // sampling_rate time steps, but range(row - length, row, sampling_rate) yields ceil(length / sampling_rate) items. When length is not divisible by sampling_rate (e.g. length=10, sampling_rate=3 gives 3 allocated vs 4 produced), the assignment samples[j] = self.data[indices] raises a shape-mismatch ValueError. Use ceil division, or validate that length is a multiple of sampling_rate in __init__.",
+    "line_end": null,
+    "suggested_fix": "-        samples_shape = [num_rows, self.length // self.sampling_rate]\n+        samples_shape = [num_rows, int(np.ceil(self.length / self.sampling_rate))]"
+  },
+  {
+    "file": "keras/preprocessing/sequence.py",
+    "line": 306,
+    "category": "logic",
+    "severity": "low",
+    "summary": "Pass dtype=self.data.dtype and self.targets.dtype to np.empty so batches keep the input dtype.",
+    "detail": "np.empty defaults to float64, so integer data or targets (e.g. class labels or token ids) are silently converted to floats in every batch. Any generator built over int arrays returns float64 samples and targets, which can break embedding lookups or sparse categorical losses that expect integers. Pass the source dtypes to np.empty.",
+    "line_end": null,
+    "suggested_fix": "-        return np.empty(samples_shape), np.empty(targets_shape)\n+        return (np.empty(samples_shape, dtype=self.data.dtype),\n+                np.empty(targets_shape, dtype=self.targets.dtype))"
+  },
+  {
+    "file": "keras/preprocessing/sequence.py",
+    "line": 288,
+    "category": "error",
+    "severity": "low",
+    "summary": "Validate that start_index + length does not exceed end_index and raise a clear error.",
+    "detail": "__init__ does no check that the usable range is non-empty. If length is too large for the data, or start_index + length >= end_index, __len__ returns 0 or a negative-derived value and the generator silently yields nothing, or np.random.randint raises an opaque ValueError in shuffle mode. Raise a ValueError in __init__ when start_index + length > end_index.",
+    "line_end": null,
+    "suggested_fix": "+        if self.start_index > self.end_index:\n+            raise ValueError('`start_index+length=%i > end_index=%i` is disallowed, as no part of the sequence would be left to be used as current step.' % (self.start_index, self.end_index))"
+  }
+]
